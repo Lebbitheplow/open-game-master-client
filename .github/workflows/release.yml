@@ -73,7 +73,11 @@ defaults:
 
 jobs:
   payload:
-    runs-on: ubuntu-latest
+    # The Linux native modules are compiled here (better-sqlite3 against
+    # this runner's glibc), so build on the oldest Ubuntu LTS still in
+    # support: a module built on 24.04 needs glibc 2.38 and will not load on
+    # Ubuntu 22.04 or Debian 12, which AppImageHub's test also runs on.
+    runs-on: ubuntu-22.04
     outputs:
       server_sha: ${{ steps.server.outputs.sha }}
       server_ref: ${{ steps.pick.outputs.ref }}
@@ -137,6 +141,17 @@ jobs:
       # Windows app could not find an installed agent program (issue 14).
       - name: The payload keeps its Windows code
         run: node open-game-master/scripts/check-built-platform.mjs client/vendor/server/.next/server
+      - name: The Linux native modules load on Ubuntu 22.04 (glibc 2.35)
+        working-directory: client
+        run: |
+          bad=0
+          while IFS= read -r f; do
+            need=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)
+            if [ -n "$need" ] && [ "$(printf '%s\n2.35\n' "$need" | sort -V | tail -1)" != 2.35 ]; then
+              echo "::error::$f needs glibc $need"; bad=1
+            fi
+          done < <(find vendor/server -name '*.node' -o -name '*.so' -o -name '*.so.*' | grep -v '/win32\|/darwin\|-win32-\|-darwin-')
+          exit $bad
       - name: Pack the payload without symlinks (Windows tar cannot extract
           them; each platform job recreates the module aliases)
         working-directory: client
@@ -162,7 +177,7 @@ jobs:
           # The payload job already rebuilt the native module for Linux. Every
   # platform then stages vendor/server as vendor/desktop
   # (scripts/stage-desktop-payload.mjs) for electron-builder.
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             args: --linux
             rebuild: false
           - os: windows-latest
