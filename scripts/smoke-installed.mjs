@@ -255,7 +255,8 @@ async function inside(phase, work) {
 // The identity and the application id the Store package is built with
 // (electron-builder.yml appx).
 function storeNames() {
-  const config = fs.readFileSync("electron-builder.yml", "utf8");
+  // A Windows checkout may hold the file with CRLF line ends.
+  const config = fs.readFileSync("electron-builder.yml", "utf8").replace(/\r\n/g, "\n");
   const appx = /^appx:\n((?:[ \t]+.*\n)+)/m.exec(config)?.[1] ?? "";
   const value = (key) => new RegExp(`^\\s+${key}:\\s*(\\S+)`, "m").exec(appx)?.[1];
   const names = { identity: value("identityName"), application: value("applicationId") };
