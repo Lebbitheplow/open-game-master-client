@@ -21,7 +21,8 @@
 //   node scripts/smoke-installed.mjs store
 //       The start phase again, run as the installed Microsoft Store package:
 //       inside its container, from its install folder, with the world under
-//       the AppData the container redirects (storeWorld below).
+//       the AppData the container redirects, and then the app itself
+//       opened from the Start menu's entry (storeWorld below).
 //   node scripts/smoke-installed.mjs launch <app binary>
 //       Opens the app itself and checks it is still up 25 seconds later.
 //   node scripts/smoke-installed.mjs entries
@@ -313,6 +314,15 @@ async function storeWorld() {
     fail(`the world is not under ${redirected}: the phase did not run inside the package's container`);
   }
   console.log(`the world ran from the package's own AppData (${redirected})`);
+
+  // And the app itself, opened the way the Start menu opens it.
+  powershell(`Start-Process 'shell:AppsFolder\\${family}!${application}'`);
+  await sleep(25_000);
+  const running = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
+  const up = powershell(`@(${running}).Count`);
+  powershell(`${running} | Stop-Process -Force`);
+  if (!(Number(up) > 0)) fail("the Store app was not running 25 seconds after it was opened");
+  console.log(`the Store app opened and stayed up (${up} processes)`);
 }
 
 if (mode === "--inside") {

@@ -29,6 +29,17 @@ import { MARKER, PayloadStore } from "./payload-store";
 // (local-server.ts) links in the tree's final place, before every start,
 // and linkModuleAliases replaces an alias that no longer reaches its
 // package.
+//
+// And what the link names matters. The Microsoft Store package runs in a
+// container that keeps everything the app writes under AppData in the
+// package's own folder (AppData\Local\Packages\<family>\LocalCache) while
+// the app goes on seeing it at the AppData path. Windows does not make that
+// translation when it follows a junction, so a junction naming the path the
+// app sees reached nothing: the database module fell back to the engine
+// that cannot encrypt, and the first campaign opened answered "Could not
+// load the campaign" (the Store's review of 0.34.2). So a link is checked
+// the moment it is made, and one that does not reach its package is made
+// again naming where the package is on the disk (linkAlias).
 
 export const MODULES_DIR = "modules";
 export const ALIASES_FILE = "odm-module-aliases.json";
@@ -76,8 +87,11 @@ export function restoreModuleDirs(root: string): number {
 // alone, one that reaches nothing (a junction made in local-server.new, or a
 // package folder gone) or something else is replaced, and a plain folder at
 // an alias name is somebody's own and left alone. Answers how many links it
-// made. Cheap when all is well, so it runs before every start.
-export function linkModuleAliases(root: string): number {
+// made, and throws when an alias cannot be made to reach its package: a
+// world started without one runs with no encryption and opens no campaign.
+// Cheap when all is well, so it runs before every start. `makeLink` is the
+// tests' way in.
+export function linkModuleAliases(root: string, makeLink: MakeLink = junction): number {
   const file = path.join(root, ALIASES_FILE);
   if (!fs.existsSync(file)) return 0;
   const aliases = JSON.parse(fs.readFileSync(file, "utf8")) as ModuleAliases;
@@ -91,10 +105,28 @@ export function linkModuleAliases(root: string): number {
     if (state === "good") continue;
     if (state === "stale") removeLink(link);
     fs.mkdirSync(path.dirname(link), { recursive: true });
-    fs.symlinkSync(path.relative(path.dirname(link), target), link, "junction");
+    linkAlias(link, target, makeLink);
     made += 1;
   }
   return made;
+}
+
+export type MakeLink = (target: string, link: string) => void;
+
+const junction: MakeLink = (target, link) => fs.symlinkSync(target, link, "junction");
+
+// Links `link` to `target` by the path the tree is seen at, as always, and
+// when that link does not reach the package, by the package's own place on
+// the disk (the Store package's container, above). The second name is only
+// ever a fallback: on a mapped or substituted drive it is a path a junction
+// cannot hold, and there the first one works.
+function linkAlias(link: string, target: string, makeLink: MakeLink): void {
+  for (const named of [path.relative(path.dirname(link), target), fs.realpathSync.native(target)]) {
+    makeLink(named, link);
+    if (aliasState(link, target) === "good") return;
+    removeLink(link);
+  }
+  throw new Error(`The world's server files could not be linked: ${link} does not reach ${target}.`);
 }
 
 // What stands at an alias path: nothing, a link (or folder) that reaches
