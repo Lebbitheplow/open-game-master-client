@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 env:
-  PACKAGE_RUN: ${{ vars.STORE_CHECK_RUN || '47492352888' }}
+  PACKAGE_RUN: ${{ vars.STORE_CHECK_RUN || '47558500979' }}
 jobs:
   store:
     runs-on: windows-latest

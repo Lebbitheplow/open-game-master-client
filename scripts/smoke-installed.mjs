@@ -281,7 +281,9 @@ function powershell(command) {
 // under AppData, and the check then finds that folder where the container
 // keeps it: proof the run was the package's. The command gives back no
 // output and no exit code, so a small batch file writes both to the
-// runner's temp folder, which the container leaves alone.
+// runner's temp folder, which the container leaves alone (the redirection
+// goes before the echo: "echo 0> file" would redirect handle 0 and write
+// nothing).
 async function storeWorld() {
   const { identity, application } = storeNames();
   const found = powershell(`$p = Get-AppxPackage -Name '${identity}'; if ($p) { $p.PackageFamilyName + '|' + $p.InstallLocation }`);
@@ -296,11 +298,12 @@ async function storeWorld() {
   const [script, output, done] = ["cmd", "log", "exit"].map((ext) => path.join(temp, `${name}.${ext}`));
   fs.writeFileSync(
     script,
-    ["@echo off", "set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `echo %ERRORLEVEL%> "${done}"`, ""].join("\r\n"),
+    ["@echo off", "set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`, ""].join("\r\n"),
   );
   console.log(`running the start phase as ${family}, from ${location}`);
   powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
-  for (let waited = 0; !fs.existsSync(done); waited += 1000) {
+  const finished = () => fs.existsSync(done) && fs.readFileSync(done, "utf8").trim() !== "";
+  for (let waited = 0; !finished(); waited += 1000) {
     if (waited > 10 * 60_000) {
       console.log(fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "(no output)");
       fail("the start phase did not finish inside the package in ten minutes");
