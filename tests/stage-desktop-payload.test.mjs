@@ -1,17 +1,26 @@
 // The staging step between vendor/server and electron-builder: what it
 // renames, records, drops and keeps, on a small stand-in for the payload.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ALIASES_FILE, MODULES_DIR } from "../dist/main/run-tree.js";
+import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
   addEmbeddingBindings,
+  checkEmbeddingRuntime,
   collectModuleAliases,
   pruneSqliteBuild,
+  SHARP_STAND_IN,
   stageDesktopPayload,
+  writeSharpStandIn,
 } from "../scripts/stage-desktop-payload.mjs";
+
+const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 function stage(root, files) {
   for (const [rel, text] of Object.entries(files)) {
@@ -35,6 +44,10 @@ function listFiles(root) {
 }
 
 const SQLITE = "node_modules/better-sqlite3-multiple-ciphers";
+
+function manifestLists(outDir, file) {
+  return file in JSON.parse(fs.readFileSync(path.join(outDir, "odm-payload-manifest.json"), "utf8")).files;
+}
 
 function fakeVendor(dir) {
   stage(dir, {
@@ -98,6 +111,8 @@ test("the payload is staged in the shape electron-builder packages whole", async
       `${MODULES_DIR}/mediasoup/worker/out/Release/mediasoup-worker`,
       `${MODULES_DIR}/next/package.json`,
       `${MODULES_DIR}/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1`,
+      `${MODULES_DIR}/sharp/index.js`,
+      `${MODULES_DIR}/sharp/package.json`,
       ALIASES_FILE,
       "odm-payload-manifest.json",
       "odm-payload.json",
@@ -111,6 +126,10 @@ test("the payload is staged in the shape electron-builder packages whole", async
       "@scope/pkg-0123456789abcdef": "@scope/pkg",
     });
     assert.deepEqual(report.unused, ["node_modules/@img", "node_modules/next/node_modules/@img", "node_modules/sharp"]);
+    assert.equal(report.standIn, "node_modules/sharp");
+    assert.equal(fs.readFileSync(path.join(outDir, MODULES_DIR, "sharp", "index.js"), "utf8"), SHARP_STAND_IN["index.js"]);
+    assert.ok(manifestLists(outDir, `${MODULES_DIR}/sharp/index.js`), "the stand-in is part of the payload the app repairs");
+    assert.equal(report.runtime, "skipped: the payload carries no @huggingface/transformers");
     assert.deepEqual(report.foreign, [
       "node_modules/onnxruntime-node/bin/napi-v6/darwin",
       "node_modules/onnxruntime-node/bin/napi-v6/linux/arm64",
@@ -185,7 +204,8 @@ test("a mac or windows package leaves every Linux binary behind, and sharp's Web
     const report = await stageDesktopPayload({ vendorDir, rendererDir, outDir, platform: "darwin", arch: "arm64" });
     assert.deepEqual(report.foreign, ["node_modules/mediasoup/worker", "node_modules/onnxruntime-node/bin/napi-v6/linux"]);
     const left = listFiles(outDir);
-    assert.ok(!left.some((file) => file.includes("@img/") || file.includes("/sharp/")));
+    assert.ok(!left.some((file) => file.includes("@img/") || file.includes("/sharp/lib/")));
+    assert.ok(left.includes(`${MODULES_DIR}/sharp/index.js`), "the stand-in answers sharp's import on every desktop");
     assert.ok(left.includes(`${MODULES_DIR}/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.dylib`));
     assert.ok(!left.some((file) => file.includes("linux")));
   } finally {
@@ -240,6 +260,102 @@ test("the embedding runtime reaches every desktop package, not only Linux", asyn
       `${MODULES_DIR}/${NAPI}/win32/x64/onnxruntime_binding.node`,
     ]);
     assert.throws(() => addEmbeddingBindings(vendorDir, path.join(dir, "nowhere")), /No onnxruntime-node bindings/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the stand-in answers sharp's import, takes the optimizer's utility calls and refuses to make a picture", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odm-stage-"));
+  try {
+    assert.equal(writeSharpStandIn(dir), "node_modules/sharp");
+    const sharp = createRequire(path.join(dir, "server.js"))("sharp");
+    assert.equal(typeof sharp, "function");
+    assert.throws(() => sharp(Buffer.alloc(4)), /not bundled with the desktop app/);
+    assert.equal(sharp.concurrency(), 1);
+    assert.equal(sharp.cache({ memory: 50 }), undefined);
+    assert.equal(sharp.block({ operation: ["VipsForeignLoad"] }), undefined);
+    assert.equal(sharp.unblock({ operation: [] }), undefined);
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, "node_modules", "sharp", "package.json"), "utf8"));
+    assert.equal(meta.name, "sharp");
+    assert.equal(meta.private, true);
+    // A real sharp left behind is replaced, not merged with.
+    fs.writeFileSync(path.join(dir, "node_modules", "sharp", "lib.js"), "x");
+    writeSharpStandIn(dir);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "node_modules", "sharp")).sort(), ["index.js", "package.json"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A payload whose embedding runtime requires something the prune took is a
+// failed build, not a desktop that quietly searches by word (issue #163).
+test("staging loads the embedding runtime it ships, and fails when it cannot", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odm-stage-"));
+  const vendorDir = path.join(dir, "server");
+  const rendererDir = path.join(dir, "renderer");
+  const outDir = path.join(dir, "desktop");
+  const binding = `node_modules/onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`;
+  fakeVendor(vendorDir);
+  stage(vendorDir, {
+    "node_modules/@huggingface/transformers/package.json": JSON.stringify({ name: "@huggingface/transformers", main: "index.js" }),
+    // What the real Node build does as it loads: require sharp, whatever it will be used for.
+    "node_modules/@huggingface/transformers/index.js": 'require("sharp"); module.exports = { pipeline() {} };',
+    [binding]: "x",
+  });
+  stage(rendererDir, { "game/public/manifest.json": "{}" });
+  try {
+    const report = await stageDesktopPayload({ vendorDir, rendererDir, outDir });
+    assert.equal(report.runtime, "checked");
+    assert.ok(fs.existsSync(path.join(outDir, MODULES_DIR, "@huggingface", "transformers", "index.js")));
+
+    const elsewhere = process.platform === "win32" ? "linux" : "win32";
+    assert.equal(checkEmbeddingRuntime(vendorDir, elsewhere, process.arch), `skipped: staged for ${elsewhere}/${process.arch} on ${process.platform}/${process.arch}`);
+    fs.rmSync(path.join(vendorDir, "node_modules", "onnxruntime-node"), { recursive: true });
+    assert.equal(checkEmbeddingRuntime(vendorDir), `skipped: onnxruntime-node has no ${process.platform}/${process.arch} binding`);
+
+    stage(vendorDir, {
+      [binding]: "x",
+      "node_modules/@huggingface/transformers/index.js": 'require("libvips-that-went"); module.exports = {};',
+    });
+    await assert.rejects(stageDesktopPayload({ vendorDir, rendererDir, outDir }), /cannot load the embedding runtime[^]*libvips-that-went/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Against the server's real install: the runtime the payload ships still
+// requires sharp as it loads (so the stand-in is still needed), and loads
+// with the stand-in in sharp's place (so the stand-in is still enough).
+// Symlinks are kept as paths so every require resolves inside the scratch
+// tree, where sharp is the stand-in and nothing else.
+const transformersDir = path.join(findServerDir(repo), "node_modules", "@huggingface", "transformers");
+test("the server's embedding runtime loads with the stand-in where sharp was", { skip: !fs.existsSync(transformersDir) }, () => {
+  const installModules = path.dirname(path.dirname(transformersDir));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odm-stage-"));
+  const modules = path.join(dir, "node_modules");
+  const load = () =>
+    spawnSync(
+      process.execPath,
+      ["--preserve-symlinks", "--preserve-symlinks-main", "-e", 'require("@huggingface/transformers"); console.log("loaded")'],
+      { cwd: dir, encoding: "utf8", timeout: 120_000, env: { ...process.env, HF_HUB_OFFLINE: "1", NODE_PATH: modules } },
+    );
+  try {
+    fs.mkdirSync(path.join(modules, "@huggingface"), { recursive: true });
+    for (const name of fs.readdirSync(installModules)) {
+      if (name === "sharp" || name === "@img" || name === "@huggingface" || name.startsWith(".")) continue;
+      fs.symlinkSync(path.join(installModules, name), path.join(modules, name), "junction");
+    }
+    for (const name of fs.readdirSync(path.join(installModules, "@huggingface"))) {
+      fs.symlinkSync(path.join(installModules, "@huggingface", name), path.join(modules, "@huggingface", name), "junction");
+    }
+    const without = load();
+    assert.notEqual(without.status, 0, "the runtime no longer needs sharp as it loads; the stand-in can go");
+    assert.match(without.stderr, /Cannot find module 'sharp'/);
+    writeSharpStandIn(dir);
+    const withStandIn = load();
+    assert.equal(withStandIn.status, 0, withStandIn.stderr);
+    assert.match(withStandIn.stdout, /loaded/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
