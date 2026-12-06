@@ -74,6 +74,15 @@ test("an agent not installed, signed out or unavailable gets the step that fixes
   assert.deepEqual(harnessTag(missing), { text: "not installed", tone: "off" });
   assert.equal(harnessDescription(missing), "opencode was not found on this machine.");
   assert.equal(harnessDescription(card({ installed: false, message: undefined })), "opencode was not found on this computer.");
+  // Both wordings are the app's own and go through the reader's language
+  // (the shell asked for one and its German table carried the other, so a
+  // German reader saw neither); a message with news in it is shown as sent.
+  const asked = [];
+  const say = (key, values) => { asked.push(key); return `<${values.agent}>`; };
+  assert.equal(harnessDescription(missing, say), "<opencode>");
+  assert.equal(harnessDescription(card({ installed: false, message: undefined }), say), "<opencode>");
+  assert.deepEqual(asked, ["{agent} was not found on this machine.", "{agent} was not found on this computer."]);
+  assert.equal(harnessDescription(card({ installed: false, message: "opencode is too old to tell a story." }), say), "opencode is too old to tell a story.");
   const container = card({ availability: "container", installed: false, message: "This server runs in a container." });
   assert.equal(harnessStep(container), "unavailable");
   assert.deepEqual(harnessTag(container), { text: "not available here", tone: "off" });

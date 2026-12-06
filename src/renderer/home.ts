@@ -835,7 +835,7 @@ function deviceBlock(localIsHero: boolean): HTMLElement | null {
   panel.append(...brackets());
   const head = el("div", "tt-device-head");
   const text = el("div", "tt-device-text");
-  text.append(el("h2", "tt-below-eyebrow", `Your world on this ${isAndroid ? "device" : "computer"}`));
+  text.append(shellElement("h2", "tt-below-eyebrow", `Your world on this ${isAndroid ? "device" : "computer"}`));
   text.append(el("p", "tt-device-name", local.username ? `Playing as ${local.username}` : DEVICE));
   const detail =
     local.state === "running"

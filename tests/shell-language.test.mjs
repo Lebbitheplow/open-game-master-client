@@ -52,13 +52,15 @@ test("shell words read as the server's catalogs read them", { skip: !fs.existsSy
   for (const [language, index] of Object.entries(catalogs)) {
     const { messages } = JSON.parse(fs.readFileSync(path.join(catalogDir, `${language}.json`), "utf8"));
     for (const [key, values] of Object.entries(SHELL_LABELS)) {
-      if (Object.hasOwn(messages, key)) assert.equal(values[index], messages[key], `${language} "${key}"`);
+      // A line a language does not carry yet reads English in the shell.
+      if (values[index] !== undefined && Object.hasOwn(messages, key)) assert.equal(values[index], messages[key], `${language} "${key}"`);
     }
   }
 });
 
 test("the shell's French says tu, as the catalogs do", () => {
   for (const [key, [, fr]] of Object.entries(SHELL_LABELS)) {
+    if (fr === undefined) continue;
     assert.doesNotMatch(fr, /\b(vous|votre|vos)\b/i, key);
   }
 });
@@ -81,4 +83,23 @@ test("German hardware copy formats measured values but preserves model names", (
   const values = { model: "Qwen3.6-35B-A3B", size: 16.9 };
   assert.match(formatShellText(format, values, "de"), /Qwen3\.6-35B-A3B.*16,9 GB/);
   assert.match(formatShellText(format, values, "en"), /Qwen3\.6-35B-A3B.*16\.9 GB/);
+  // French and Spanish write the comma too, around English words for now.
+  assert.match(formatShellText(format, values, "fr"), /this computer runs Qwen3\.6-35B-A3B, a 16,9 GB/);
+  assert.match(formatShellText(format, values, "es"), /this computer runs Qwen3\.6-35B-A3B, a 16,9 GB/);
+});
+
+// One table for every language: the German lines sit in it beside the
+// first words, so a French or Spanish word is added to a line and no code
+// changes. A table of German's own had also slipped past the check above.
+test("every shell line is in the one table, whole or German so far", () => {
+  const source = fs.readFileSync(path.join(repo, "src", "renderer", "shell-language.ts"), "utf8");
+  assert.doesNotMatch(source, /language === "de" &&|GERMAN_SHELL_TEXT/);
+  for (const [key, values] of Object.entries(SHELL_LABELS)) {
+    assert.ok(values.length === 1 || values.length === 3, key);
+    for (const said of values) {
+      assert.deepEqual([...said.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), key);
+    }
+  }
+  assert.equal(shellText("{agent} was not found on this machine.", "de"), shellText("{agent} was not found on this computer.", "de"));
+  assert.equal(shellText("Your world on this computer", "de"), "Deine Welt auf diesem Computer");
 });

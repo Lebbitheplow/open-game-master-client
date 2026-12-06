@@ -55,8 +55,15 @@ export function harnessTag(card: HarnessCard): HarnessTag {
 // of it: it is what is wrong, or what the admin should know.
 export function harnessDescription(card: HarnessCard, format = formatCopy): string {
   if (card.availability !== "ok" || !card.installed) {
-    const missing = `${card.label} was not found on this computer.`;
-    return card.message && card.message !== missing ? card.message : format("{agent} was not found on this computer.", { agent: card.label });
+    // The device's server words a missing program its own way ("on this
+    // machine"); the shell says "on this computer" when the server sent
+    // nothing. Both are the app's own sentence, so both are said in the
+    // reader's language. Any other message is the server's news, shown as
+    // it was sent.
+    if (card.message === `${card.label} was not found on this machine.`) {
+      return format("{agent} was not found on this machine.", { agent: card.label });
+    }
+    return card.message ?? format("{agent} was not found on this computer.", { agent: card.label });
   }
   const version = card.version ? `Version ${card.version}. ` : "";
   if (harnessNeedsFixing(card)) {
