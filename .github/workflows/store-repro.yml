@@ -1,0 +1,82 @@
+# TEMPORARY, removed before this branch merges. The Microsoft Store package
+# the 0.35.0 release built (the one the Store's reviewers could not open a
+# campaign in), installed on Windows runners and clicked through as the
+# reviewers do, with this branch's scripts. It builds nothing and publishes
+# nothing: the package comes from that release run's artifact.
+name: store-repro
+on:
+  push:
+    branches: [store-campaign-ui]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+        trust: [medium]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: microsoft-store-package
+          path: store
+          run-id: 47630484430
+          github-token: ${{ github.token }}
+      - name: Which Windows this is
+        shell: powershell
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Format-List ProductName, DisplayVersion, CurrentBuild, UBR, InstallationType
+          whoami /groups | Select-String 'Mandatory Label'
+          Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue | Format-List VerifiedAndReputablePolicyState
+      - name: Sign the package as its publisher and install it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = (Get-ChildItem store\*.appx)[0].FullName
+          $publisher = (Select-String -Path electron-builder.yml -Pattern '^\s+publisher:\s*(CN=\S+)').Matches[0].Groups[1].Value
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName 'Store package check' -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\store-check.cer" | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\store-check.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\*\signtool.exe" | Where-Object { $_.FullName -match '\\(x64|arm64)\\' } | Sort-Object FullName -Descending)[0].FullName
+          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $package
+          if ($LASTEXITCODE -ne 0) { throw "signtool exited with $LASTEXITCODE" }
+          Add-AppxPackage -Path $package
+          Get-AppxPackage | Where-Object { $_.InstallLocation -like '*OpenGameMaster*' } | Format-List Name, Version, InstallLocation, PackageFamilyName
+      - name: The package's world starts, and a first table opens in its window
+        run: node scripts/smoke-installed.mjs store
+        env:
+          ODM_STORE_TRUST: ${{ matrix.trust }}
+          # The 0.35.0 package's aliases are links: this run is to see them fail.
+          ODM_STORE_OLD_LINKS: "1"
+      - name: What the package left on the disk
+        if: always()
+        shell: powershell
+        run: |
+          $family = (Get-AppxPackage -Name 'lebbi.OpenGameMaster').PackageFamilyName
+          $root = "$env:LOCALAPPDATA\Packages\$family\LocalCache\Roaming\open-dungeon-master-client"
+          $evidence = "$env:RUNNER_TEMP\odm-store-evidence"
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          "profile: $root"
+          Get-ChildItem $root -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+          "seen from outside the package at $env:APPDATA\open-dungeon-master-client: $(Test-Path "$env:APPDATA\open-dungeon-master-client")"
+          'module aliases:'
+          $modules = "$root\local-server\node_modules"
+          Get-ChildItem $modules, "$modules\@huggingface" -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | ForEach-Object { "  $($_.Name) -> $($_.Target) (reaches: $(Test-Path (Join-Path $_.FullName 'package.json')))" }
+          Copy-Item "$root\local-server.log" $evidence -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\odm-store-smoke-*" $evidence -ErrorAction SilentlyContinue
+          '--- local-server.log'
+          Get-Content "$root\local-server.log" -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: store-evidence-${{ matrix.os }}-${{ matrix.trust }}
+          path: ${{ runner.temp }}/odm-store-evidence
+          if-no-files-found: ignore

@@ -145,7 +145,7 @@ function checkAliases(runDir) {
     if (!fs.existsSync(target)) continue;
     const manifest = (dir) => fs.readFileSync(path.join(dir, "package.json"), "utf8");
     if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      if (store) refuse(`module alias ${alias} is a link in the Store package, where it must be a copy`);
+      if (store && !process.env.ODM_STORE_OLD_LINKS) refuse(`module alias ${alias} is a link in the Store package, where it must be a copy`);
       let reached = "";
       try {
         reached = fs.realpathSync.native(link);
@@ -301,12 +301,80 @@ function powershell(command) {
   return result.stdout.trim();
 }
 
+// Starts a command line with this process's token cut down to what a
+// player's programs run with: the administrators group switched off and
+// medium integrity. A hosted runner's shell is an elevated administrator's,
+// which no player's is, and Windows treats what such a process makes and may
+// follow differently. Written out for PowerShell, which runs it inside the
+// package (runInPackage below). The process id comes back, or a negative
+// number naming the call that failed.
+const AS_A_PLAYER = String.raw`param([string]$Script)
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AsAPlayer {
+  [StructLayout(LayoutKind.Sequential)] public struct SID_AND_ATTRIBUTES { public IntPtr Sid; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)] public struct TOKEN_MANDATORY_LABEL { public SID_AND_ATTRIBUTES Label; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct STARTUPINFO {
+    public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)] public struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint a, IntPtr b, uint c, IntPtr d, uint e, IntPtr f, out IntPtr restricted);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSid(string text, out IntPtr sid);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref TOKEN_MANDATORY_LABEL label, int length);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO start, out PROCESS_INFORMATION made);
+  public static int Run(string line) {
+    IntPtr mine, cut, medium;
+    if (!OpenProcessToken(GetCurrentProcess(), 0xF01FF, out mine)) return -1000 - Marshal.GetLastWin32Error();
+    if (!CreateRestrictedToken(mine, 0x4, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out cut)) return -2000 - Marshal.GetLastWin32Error();
+    if (!ConvertStringSidToSid("S-1-16-8192", out medium)) return -3000 - Marshal.GetLastWin32Error();
+    TOKEN_MANDATORY_LABEL label = new TOKEN_MANDATORY_LABEL();
+    label.Label.Sid = medium;
+    label.Label.Attributes = 0x20;
+    if (!SetTokenInformation(cut, 25, ref label, Marshal.SizeOf(label) + 12)) return -4000 - Marshal.GetLastWin32Error();
+    STARTUPINFO start = new STARTUPINFO();
+    start.cb = Marshal.SizeOf(start);
+    PROCESS_INFORMATION made;
+    if (!CreateProcessAsUser(cut, null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref start, out made)) return -5000 - Marshal.GetLastWin32Error();
+    return made.dwProcessId;
+  }
+}
+"@
+[AsAPlayer]::Run('cmd.exe /c "' + $Script + '"') | Out-File -Encoding ascii ($Script + '.started')
+`;
+
 // Runs a batch script inside the installed package: a process started any
 // other way is outside its container and sees the plain disk. The command
-// gives back no output and no exit code, so the script writes its own.
+// gives back no output and no exit code, so the script writes its own, and
+// the integrity level it found itself at. ODM_STORE_TRUST=medium runs it as
+// a player's programs run (AS_A_PLAYER above).
 function runInPackage(family, application, script, lines) {
-  fs.writeFileSync(script, ["@echo off", ...lines, ""].join("\r\n"));
+  const player = process.env.ODM_STORE_TRUST === "medium";
+  const inner = player ? script.replace(/\.cmd$/, "-inner.cmd") : script;
+  fs.writeFileSync(inner, ["@echo off", `whoami /groups | findstr /c:"Mandatory Label" > "${script}.level"`, ...lines, ""].join("\r\n"));
+  if (player) {
+    const helper = script.replace(/\.cmd$/, "-as-a-player.ps1");
+    fs.writeFileSync(helper, AS_A_PLAYER);
+    fs.writeFileSync(script, ["@echo off", `powershell -NoProfile -ExecutionPolicy Bypass -File "${helper}" "${inner}" > "${script}.helper" 2>&1`, ""].join("\r\n"));
+  }
   powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+}
+
+// The integrity level a script run by runInPackage found itself at.
+function levelOf(script) {
+  const read = (file) => {
+    try {
+      return fs.readFileSync(file, "utf8").replace(/\s+/g, " ").trim();
+    } catch {
+      return "";
+    }
+  };
+  return read(`${script}.level`) || `(unknown level; started: ${read(`${script.replace(/\.cmd$/, "-inner.cmd")}.started`) || "?"}; ${read(`${script}.helper`).slice(0, 400)})`;
 }
 
 // Every symbolic link and junction under `root`, by path.
@@ -358,13 +426,15 @@ async function storeWorld() {
   runInPackage(family, application, script, ["set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`]);
   const finished = () => fs.existsSync(done) && fs.readFileSync(done, "utf8").trim() !== "";
   for (let waited = 0; !finished(); waited += 1000) {
-    if (waited > 10 * 60_000) {
+    if (waited > (process.env.ODM_STORE_TRUST === "medium" ? 4 : 10) * 60_000) {
       console.log(fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "(no output)");
+      console.log(`it ran at ${levelOf(script)}`);
       fail("the start phase did not finish inside the package in ten minutes");
     }
     await sleep(1000);
   }
   console.log(fs.readFileSync(output, "utf8").trimEnd());
+  console.log(`it ran at ${levelOf(script)}`);
   const status = fs.readFileSync(done, "utf8").trim();
   if (status !== "0") fail(`the start phase failed inside the package (${status})`);
   if (!fs.existsSync(path.join(redirected, "userData", "local-server"))) {
@@ -390,13 +460,14 @@ async function storeWorld() {
   });
   const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
   powershell(`${appProcesses} | Stop-Process -Force`);
+  console.log(`the app ran at ${levelOf(appScript)}`);
   console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
   console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
   if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
   // Nothing the app left in the package's AppData may be a link: twice a
   // junction there is what kept a campaign from opening (src/main/run-tree.ts).
   const links = linksUnder(profile);
-  if (links.length) fail(`the Store app left ${links.length} link${links.length === 1 ? "" : "s"} in its AppData, where none may be: ${links.slice(0, 8).join(", ")}`);
+  if (links.length && !process.env.ODM_STORE_OLD_LINKS) fail(`the Store app left ${links.length} link${links.length === 1 ? "" : "s"} in its AppData, where none may be: ${links.slice(0, 8).join(", ")}`);
   console.log(`the Store app's AppData holds no link (${profile})`);
   await sleep(3000);
 
