@@ -76,7 +76,8 @@ const LABEL = `(element) => (element.innerText || element.value || element.getAt
 const CONTROLS = `() => [...document.querySelectorAll("button, a, [role=button]")].filter((element) => element.getClientRects().length && !element.disabled)`;
 
 const page = await connect(await shellPage(120_000));
-const words = () => page.run(`document.body.innerText.replace(/\\s+/g, " ").trim()`);
+// "" while the page is still loading: the window is up before its document.
+const words = () => page.run(`(document.body?.innerText ?? "").replace(/\\s+/g, " ").trim()`);
 
 // Waits until the page says `pattern`. `never` is what must not appear
 // meanwhile: the failure this check exists for is a sentence on the page.
