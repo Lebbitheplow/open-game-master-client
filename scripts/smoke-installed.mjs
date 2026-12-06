@@ -309,6 +309,26 @@ function runInPackage(family, application, script, lines) {
   powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
 }
 
+// Every symbolic link and junction under `root`, by path.
+function linksUnder(root) {
+  const found = [];
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) found.push(full);
+      else if (entry.isDirectory()) walk(full);
+    }
+  };
+  walk(root);
+  return found;
+}
+
 // A clean install's world, started and its first table opened by the
 // installed Store package itself. What the package changes is where the
 // world lives: Windows runs it in a container that redirects everything
@@ -373,6 +393,11 @@ async function storeWorld() {
   console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
   console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
   if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
+  // Nothing the app left in the package's AppData may be a link: twice a
+  // junction there is what kept a campaign from opening (src/main/run-tree.ts).
+  const links = linksUnder(profile);
+  if (links.length) fail(`the Store app left ${links.length} link${links.length === 1 ? "" : "s"} in its AppData, where none may be: ${links.slice(0, 8).join(", ")}`);
+  console.log(`the Store app's AppData holds no link (${profile})`);
   await sleep(3000);
 
   // And the app itself, opened the way the Start menu opens it.
