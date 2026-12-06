@@ -21,8 +21,10 @@
 //   node scripts/smoke-installed.mjs store
 //       The start phase again, run as the installed Microsoft Store package:
 //       inside its container, from its install folder, with the world under
-//       the AppData the container redirects, and then the app itself
-//       opened from the Start menu's entry (storeWorld below).
+//       the AppData the container redirects; then the app itself, clicked
+//       through a first evening to the new table's lobby
+//       (smoke-first-table.mjs), and opened from the Start menu's entry
+//       (storeWorld below).
 //   node scripts/smoke-installed.mjs launch <app binary>
 //       Opens the app itself and checks it is still up 25 seconds later.
 //   node scripts/smoke-installed.mjs entries
@@ -329,6 +331,30 @@ async function storeWorld() {
     fail(`the world is not under ${redirected}: the phase did not run inside the package's container`);
   }
   console.log(`the world ran from the package's own AppData (${redirected})`);
+
+  // The app itself, on a profile that has never played, clicked through the
+  // steps the Store's reviewers take to a new table's lobby
+  // (smoke-first-table.mjs). The start phase above asks the world's server
+  // for a table and was answered one in 0.35.0, which the reviewers then
+  // could not open: only the window runs the path a player's clicks take.
+  // It is started inside the package with a DevTools port, and its own words
+  // and the world server's log are printed whichever way it goes.
+  const port = 9300 + (process.pid % 500);
+  const [appScript, appOutput] = ["app.cmd", "app.log"].map((ext) => path.join(temp, `${name}-${ext}`));
+  const evidence = path.join(temp, "odm-store-evidence");
+  const profile = path.join(path.dirname(redirected), "open-dungeon-master-client");
+  fs.writeFileSync(appScript, ["@echo off", "set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`, ""].join("\r\n"));
+  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${appScript}"' -PreventBreakaway`);
+  const clicked = spawnSync(process.execPath, [path.join(path.dirname(self), "smoke-first-table.mjs"), String(port), evidence], {
+    stdio: "inherit",
+    timeout: 20 * 60_000,
+  });
+  const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
+  powershell(`${appProcesses} | Stop-Process -Force`);
+  console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
+  console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
+  if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
+  await sleep(3000);
 
   // And the app itself, opened the way the Start menu opens it.
   powershell(`Start-Process 'shell:AppsFolder\\${family}!${application}'`);
