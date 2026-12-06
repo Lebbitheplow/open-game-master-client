@@ -89,6 +89,8 @@ test("the payload is staged in the shape electron-builder packages whole", async
     assert.deepEqual(listFiles(outDir), [
       ".next/server/app/page.js",
       "LICENSE",
+      `${MODULES_DIR}/@img/colour/index.js`,
+      `${MODULES_DIR}/@img/sharp-wasm32/lib/sharp-wasm32.node.wasm`,
       `${MODULES_DIR}/@scope/pkg/package.json`,
       `${MODULES_DIR}/better-sqlite3-multiple-ciphers/LICENSE`,
       `${MODULES_DIR}/better-sqlite3-multiple-ciphers/build/Release/better_sqlite3.node`,
@@ -98,6 +100,7 @@ test("the payload is staged in the shape electron-builder packages whole", async
       `${MODULES_DIR}/mediasoup/worker/out/Release/mediasoup-worker`,
       `${MODULES_DIR}/next/package.json`,
       `${MODULES_DIR}/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1`,
+      `${MODULES_DIR}/sharp/lib/index.js`,
       ALIASES_FILE,
       "odm-payload-manifest.json",
       "odm-payload.json",
@@ -110,7 +113,13 @@ test("the payload is staged in the shape electron-builder packages whole", async
       "mediasoup-f2b066850faeed90": "mediasoup",
       "@scope/pkg-0123456789abcdef": "@scope/pkg",
     });
-    assert.deepEqual(report.unused, ["node_modules/@img", "node_modules/next/node_modules/@img", "node_modules/sharp"]);
+    // sharp stays with its WebAssembly build: @huggingface/transformers
+    // imports it when it loads, and no embedding ran without it (issue 1265).
+    assert.deepEqual(report.unused, [
+      "node_modules/@img/sharp-linux-x64",
+      "node_modules/@img/sharp-linuxmusl-x64",
+      "node_modules/next/node_modules/@img",
+    ]);
     assert.deepEqual(report.foreign, [
       "node_modules/onnxruntime-node/bin/napi-v6/darwin",
       "node_modules/onnxruntime-node/bin/napi-v6/linux/arm64",
@@ -174,7 +183,7 @@ test("aliases are read off the links, scoped ones included", () => {
   }
 });
 
-test("a mac or windows package leaves every Linux binary behind, and sharp's WebAssembly build", async () => {
+test("a mac or windows package leaves every Linux binary behind, and keeps sharp's WebAssembly build for the embedding model to load", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odm-stage-"));
   const vendorDir = path.join(dir, "server");
   const rendererDir = path.join(dir, "renderer");
@@ -185,7 +194,10 @@ test("a mac or windows package leaves every Linux binary behind, and sharp's Web
     const report = await stageDesktopPayload({ vendorDir, rendererDir, outDir, platform: "darwin", arch: "arm64" });
     assert.deepEqual(report.foreign, ["node_modules/mediasoup/worker", "node_modules/onnxruntime-node/bin/napi-v6/linux"]);
     const left = listFiles(outDir);
-    assert.ok(!left.some((file) => file.includes("@img/") || file.includes("/sharp/")));
+    assert.deepEqual(
+      left.filter((file) => file.includes("@img/") || file.includes("/sharp/")),
+      [`${MODULES_DIR}/@img/colour/index.js`, `${MODULES_DIR}/@img/sharp-wasm32/lib/sharp-wasm32.node.wasm`, `${MODULES_DIR}/sharp/lib/index.js`],
+    );
     assert.ok(left.includes(`${MODULES_DIR}/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.dylib`));
     assert.ok(!left.some((file) => file.includes("linux")));
   } finally {

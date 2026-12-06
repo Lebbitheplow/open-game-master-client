@@ -224,6 +224,14 @@ async function inside(phase, work) {
     const instanceId = String(providers.instanceId ?? "");
     if (!instanceId) refuse("/api/auth/providers gave no instanceId");
     const aliases = checkAliases(runDir);
+    // The embedding runtime (@huggingface/transformers) imports sharp when it
+    // loads: a run tree whose sharp does not load in this app had no
+    // embeddings and no built-in dictation (issue 1265).
+    try {
+      createRequire(path.join(runDir, "server.js"))("sharp");
+    } catch (error) {
+      refuse(`sharp does not load from the run tree, so the embedding model cannot (${error instanceof Error ? error.message : String(error)})`);
+    }
     // The payload the run tree was last built from (a dry run of the
     // release can carry the same version number as the last release, but
     // never the same build).
