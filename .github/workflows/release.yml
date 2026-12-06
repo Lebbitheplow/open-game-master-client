@@ -44,8 +44,9 @@
 #
 # Before the draft goes live: the Windows installer is installed over the
 # previous release on a clean runner and its world must come back whole
-# (windows-install), and the signed Android APK must start on an emulator
-# (android-launch). Every file a tag publishes gets a build provenance
+# (windows-install), the Microsoft Store package is installed and must open
+# a table as the package (store-install), and the signed Android APK must
+# start on an emulator (android-launch). Every file a tag publishes gets a build provenance
 # attestation, which `gh attestation verify <file> --repo
 # Lebbitheplow/open-game-master-client` checks; the downloads are not
 # code signed, so this is how a player can tell one came from this build.
@@ -690,6 +691,44 @@ jobs:
       - name: The installed app opens and stays up
         run: node scripts/smoke-installed.mjs launch "$RUNNER_TEMP/odm/Open Game Master.exe"
 
+  # The Microsoft Store package this run built, installed on a clean Windows
+  # runner as the Store installs it (signed here as its publisher, which the
+  # Store does on upload) and run as the package: a clean install's world
+  # under the AppData the package's container redirects, its first table
+  # opened, and the app itself opened from its Start menu entry. The Store's
+  # reviewers are otherwise the first to run this package: 0.34.2 came back
+  # with "Could not load the campaign", every module alias dead inside the
+  # container (src/main/run-tree.ts), which the installer's check above
+  # cannot see. scripts/smoke-installed.mjs store says what is checked.
+  store-install:
+    needs: desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: microsoft-store-package
+          path: store
+      - name: Sign the package as its publisher and install it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = (Get-ChildItem store\*.appx)[0].FullName
+          $publisher = (Select-String -Path electron-builder.yml -Pattern '^\s+publisher:\s*(CN=\S+)').Matches[0].Groups[1].Value
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName 'Store package check' -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\store-check.cer" | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\store-check.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending)[0].FullName
+          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $package
+          if ($LASTEXITCODE -ne 0) { throw "signtool exited with $LASTEXITCODE" }
+          Add-AppxPackage -Path $package
+          Get-AppxPackage | Where-Object { $_.InstallLocation -like '*OpenGameMaster*' } | Format-List Name, Version, InstallLocation, PackageFamilyName
+      - name: The package's world starts in its own AppData, opens a table, and the app opens
+        run: node scripts/smoke-installed.mjs store
+
   # The signed, minified x86_64 APK this run built, installed on an
   # emulator and started: what debug builds and unit tests never run.
   android-launch:
@@ -751,7 +790,7 @@ jobs:
         run: cd mobile && npm run sync && cd android && ./gradlew testDebugUnitTest --stacktrace
 
   publish:
-    needs: [payload, checks, desktop, flatpak, android, windows-install, android-launch]
+    needs: [payload, checks, desktop, flatpak, android, windows-install, store-install, android-launch]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:

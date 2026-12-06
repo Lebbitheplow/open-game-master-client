@@ -155,6 +155,60 @@ test("an alias made before the tree was renamed into place is replaced", () => {
   }
 });
 
+// The Microsoft Store package's container (the Store's review of 0.34.2):
+// the tree is seen at one path and kept at another, and a link naming the
+// path it is seen at reaches nothing. A folder reached through a link
+// stands in for the two paths, and the link maker for Windows: whatever
+// names the seen path is made to dangle.
+function container(dir) {
+  const kept = path.join(dir, "kept");
+  const seen = path.join(dir, "seen");
+  fs.mkdirSync(kept);
+  fs.symlinkSync(kept, seen, "junction");
+  const made = [];
+  const makeLink = (target, link) => {
+    const named = path.resolve(path.dirname(link), target);
+    made.push(named);
+    fs.symlinkSync(named.startsWith(seen + path.sep) ? `${named}.unreachable` : named, link, "junction");
+  };
+  return { kept, seen, made, makeLink };
+}
+
+test("an alias whose link cannot name the path the tree is seen at names where the package is kept", () => {
+  const dir = scratch();
+  try {
+    const { kept, seen, made, makeLink } = container(dir);
+    stage(kept, {
+      "node_modules/mediasoup/package.json": "{}",
+      [ALIASES_FILE]: JSON.stringify({ "mediasoup-f2b066850faeed90": "mediasoup" }),
+    });
+    assert.equal(linkModuleAliases(seen, makeLink), 1);
+    const alias = path.join(seen, "node_modules/mediasoup-f2b066850faeed90");
+    assert.ok(fs.existsSync(path.join(alias, "package.json")), "the alias reaches its package");
+    assert.deepEqual(made, [path.join(seen, "node_modules/mediasoup"), fs.realpathSync.native(path.join(kept, "node_modules/mediasoup"))]);
+    assert.equal(linkModuleAliases(seen, makeLink), 0, "and is left alone at the next start");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an alias no link can make reach its package stops the start instead of leaving the world without the module", () => {
+  const dir = scratch();
+  stage(dir, {
+    "node_modules/mediasoup/package.json": "{}",
+    [ALIASES_FILE]: JSON.stringify({ "mediasoup-f2b066850faeed90": "mediasoup" }),
+  });
+  try {
+    const alias = path.join(dir, "node_modules/mediasoup-f2b066850faeed90");
+    const dangling = (_target, link) => fs.symlinkSync(path.join(dir, "nowhere"), link, "junction");
+    assert.throws(() => linkModuleAliases(dir, dangling), /could not be linked/);
+    assert.throws(() => fs.lstatSync(alias), { code: "ENOENT" }, "no dead link is left behind");
+    assert.ok(fs.existsSync(path.join(dir, "node_modules/mediasoup/package.json")), "the package itself was never touched");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an alias that reaches the wrong package is replaced; a plain folder at an alias name is left alone", () => {
   const dir = scratch();
   stage(dir, {

@@ -17,6 +17,12 @@
 //               world came back, the mark survived the new payload, and
 //               every module alias reaches its package (server issue 280).
 //       start:  starts a world in an empty folder: a clean install.
+//               It then makes a table and opens it (openTable below).
+//   node scripts/smoke-installed.mjs store
+//       The start phase again, run as the installed Microsoft Store package:
+//       inside its container, from its install folder, with the world under
+//       the AppData the container redirects, and then the app itself
+//       opened from the Start menu's entry (storeWorld below).
 //   node scripts/smoke-installed.mjs launch <app binary>
 //       Opens the app itself and checks it is still up 25 seconds later.
 //   node scripts/smoke-installed.mjs entries
@@ -27,6 +33,7 @@
 // The world phases run inside the installed binary and must keep working
 // with the LocalServer of the release before this one, which seed runs on.
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -144,6 +151,55 @@ function checkAliases(runDir) {
   return checked;
 }
 
+// The last of the world server's own log, for a failure it explains better
+// than the status it answered with.
+function logTail(file, lines = 60) {
+  try {
+    return fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/).slice(-lines).join("\n");
+  } catch {
+    return "(no local-server.log)";
+  }
+}
+
+// A table made and opened as a player's first evening does it: the world's
+// owner, a campaign, and the snapshot its page loads first. The snapshot is
+// the first call to load the modules the server imports rather than
+// requires (the stemmer), which a world can start, sign its owner in and
+// create a campaign without; the Microsoft Store's reviewers met "Could not
+// load the campaign" there in 0.34.2 and no check had opened a table. The
+// GM is a person: a clean install has no AI storyteller, and the server
+// refuses an AI table without one.
+async function openTable(local) {
+  const origin = local.origin;
+  const json = { "content-type": "application/json" };
+  const answer = async (what, response) => {
+    if (response.ok) return response.json();
+    const body = (await response.text().catch(() => "")).slice(0, 400);
+    console.error(logTail(local.logFile));
+    return refuse(`${what} answered ${response.status}: ${body}`);
+  };
+  const account = { username: "smoke", password: randomBytes(18).toString("base64url") };
+  await answer(
+    "/api/auth/register",
+    await fetch(`${origin}/api/auth/register`, { method: "POST", headers: json, body: JSON.stringify({ ...account, setupCode: local.setupCode }) }),
+  );
+  const { token } = await answer("/api/auth/token", await fetch(`${origin}/api/auth/token`, { method: "POST", headers: json, body: JSON.stringify(account) }));
+  const signedIn = { ...json, authorization: `Bearer ${token}` };
+  const created = await answer(
+    "POST /api/campaigns",
+    await fetch(`${origin}/api/campaigns`, {
+      method: "POST",
+      headers: signedIn,
+      body: JSON.stringify({ title: "Smoke table", gameSettings: { dmMode: "human" } }),
+    }),
+  );
+  const id = String(created.campaign?.id ?? "");
+  if (!id) refuse("POST /api/campaigns gave no campaign id");
+  const snapshot = await answer(`GET /api/campaigns/${id}`, await fetch(`${origin}/api/campaigns/${id}`, { headers: signedIn }));
+  if (snapshot.campaign?.id !== id || !snapshot.me?.id) refuse(`the snapshot of ${id} names no campaign or no seat`);
+  console.log(`a new table opens: campaign ${id}, its snapshot at event ${snapshot.latestSeq ?? 0}`);
+}
+
 async function inside(phase, work) {
   const resources =
     process.platform === "darwin"
@@ -189,10 +245,87 @@ async function inside(phase, work) {
       }
       if (fs.existsSync(`${runDir}.new`)) refuse("local-server.new was left behind");
       console.log(`upgraded ${seeded.appVersion} -> ${appVersion}: the same world, its data folder kept`);
+    } else {
+      await openTable(local);
     }
   } finally {
     await local.stop().catch(() => undefined);
   }
+}
+
+// The identity and the application id the Store package is built with
+// (electron-builder.yml appx).
+function storeNames() {
+  // A Windows checkout may hold the file with CRLF line ends.
+  const config = fs.readFileSync("electron-builder.yml", "utf8").replace(/\r\n/g, "\n");
+  const appx = /^appx:\n((?:[ \t]+.*\n)+)/m.exec(config)?.[1] ?? "";
+  const value = (key) => new RegExp(`^\\s+${key}:\\s*(\\S+)`, "m").exec(appx)?.[1];
+  const names = { identity: value("identityName"), application: value("applicationId") };
+  if (!names.identity || !names.application) fail("electron-builder.yml names no appx identityName or applicationId");
+  return names;
+}
+
+function powershell(command) {
+  const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8" });
+  if (result.status !== 0) fail(`powershell failed (${result.status ?? result.error?.message}): ${result.stderr || result.stdout}`);
+  return result.stdout.trim();
+}
+
+// A clean install's world, started and its first table opened by the
+// installed Store package itself. What the package changes is where the
+// world lives: Windows runs it in a container that redirects everything
+// written under AppData to the package's own folder, and the program sits
+// in the read-only WindowsApps. So the start phase runs through
+// Invoke-CommandInDesktopPackage (a process started any other way is
+// outside the container and sees the plain disk), with its work folder
+// under AppData, and the check then finds that folder where the container
+// keeps it: proof the run was the package's. The command gives back no
+// output and no exit code, so a small batch file writes both to the
+// runner's temp folder, which the container leaves alone (the redirection
+// goes before the echo: "echo 0> file" would redirect handle 0 and write
+// nothing).
+async function storeWorld() {
+  const { identity, application } = storeNames();
+  const found = powershell(`$p = Get-AppxPackage -Name '${identity}'; if ($p) { $p.PackageFamilyName + '|' + $p.InstallLocation }`);
+  if (!found) fail(`the Store package ${identity} is not installed`);
+  const [family, location] = found.split("|");
+  const binary = installedProgram(path.join(location, "app"), [PROGRAMS[0]]);
+  if (!binary) fail(`${PROGRAMS[0]} is not in ${location}\\app`);
+  const name = `odm-store-smoke-${process.pid}`;
+  const work = path.join(process.env.APPDATA ?? fail("APPDATA is not set"), name);
+  const redirected = path.join(process.env.LOCALAPPDATA ?? "", "Packages", family, "LocalCache", "Roaming", name);
+  const temp = process.env.RUNNER_TEMP || process.env.TEMP || fail("no temp folder");
+  const [script, output, done] = ["cmd", "log", "exit"].map((ext) => path.join(temp, `${name}.${ext}`));
+  fs.writeFileSync(
+    script,
+    ["@echo off", "set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`, ""].join("\r\n"),
+  );
+  console.log(`running the start phase as ${family}, from ${location}`);
+  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+  const finished = () => fs.existsSync(done) && fs.readFileSync(done, "utf8").trim() !== "";
+  for (let waited = 0; !finished(); waited += 1000) {
+    if (waited > 10 * 60_000) {
+      console.log(fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "(no output)");
+      fail("the start phase did not finish inside the package in ten minutes");
+    }
+    await sleep(1000);
+  }
+  console.log(fs.readFileSync(output, "utf8").trimEnd());
+  const status = fs.readFileSync(done, "utf8").trim();
+  if (status !== "0") fail(`the start phase failed inside the package (${status})`);
+  if (!fs.existsSync(path.join(redirected, "userData", "local-server"))) {
+    fail(`the world is not under ${redirected}: the phase did not run inside the package's container`);
+  }
+  console.log(`the world ran from the package's own AppData (${redirected})`);
+
+  // And the app itself, opened the way the Start menu opens it.
+  powershell(`Start-Process 'shell:AppsFolder\\${family}!${application}'`);
+  await sleep(25_000);
+  const running = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
+  const up = powershell(`@(${running}).Count`);
+  powershell(`${running} | Stop-Process -Force`);
+  if (!(Number(up) > 0)) fail("the Store app was not running 25 seconds after it was opened");
+  console.log(`the Store app opened and stayed up (${up} processes)`);
 }
 
 if (mode === "--inside") {
@@ -205,6 +338,7 @@ else if (mode === "exe") {
   console.log(program);
 }
 else if (mode === "world") world(args[0], args[1], args[2]);
+else if (mode === "store") await storeWorld();
 else if (mode === "launch") await launch(args[0]);
 else if (mode === "entries") checkEntries();
-else fail("usage: install | exe | world | launch | entries (see the top of this file)");
+else fail("usage: install | exe | world | store | launch | entries (see the top of this file)");
