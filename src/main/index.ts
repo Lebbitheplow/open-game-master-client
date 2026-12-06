@@ -63,8 +63,12 @@ function makeCrypt(): TokenCrypt {
 
 function main(): void {
   // A stable directory name across dev and packaged runs, so accounts and
-  // the offline world never depend on how the app was launched.
-  app.setPath("userData", path.join(app.getPath("appData"), "open-dungeon-master-client"));
+  // the offline world never depend on how the app was launched. A copy
+  // started with --user-data-dir keeps the profile it was given, which is
+  // how a second app runs beside the first on one machine (the release's
+  // two-player check, scripts/smoke-room-code.mjs).
+  const givenProfile = app.commandLine.getSwitchValue("user-data-dir");
+  app.setPath("userData", givenProfile ? path.resolve(givenProfile) : path.join(app.getPath("appData"), "open-dungeon-master-client"));
   // Cut, Copy and Paste on a right-click, in every page the app shows.
   wireContextMenus(app);
 

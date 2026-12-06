@@ -1,4 +1,16 @@
 import { refusedAfter } from "../shared/broker";
+import type { TunnelStatus } from "../shared/types";
+
+// What the game page is told of a share that is still being announced. The
+// lobby draws the room code the moment the share reads "running", and a
+// code is good only once the table registry has heard where it leads; a
+// tunnel is up a moment before that. So while the first publish is on its
+// way the page keeps reading "starting", and a code it shows is one a
+// friend can already type.
+export function shareAsAnnounced(status: TunnelStatus, announcing: boolean): TunnelStatus {
+  if (!announcing || status.state !== "running") return status;
+  return { ...status, state: "starting", url: "", mode: "" };
+}
 
 type Publication = { published: string[]; refused: string[] };
 

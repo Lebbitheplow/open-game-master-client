@@ -18,13 +18,15 @@
 //               every module alias reaches its package (server issue 280).
 //       start:  starts a world in an empty folder: a clean install.
 //               It then makes a table and opens it (openTable below).
-//   node scripts/smoke-installed.mjs store
+//   node scripts/smoke-installed.mjs store <second app binary>
 //       The start phase again, run as the installed Microsoft Store package:
 //       inside its container, from its install folder, with the world under
 //       the AppData the container redirects; then the app itself, clicked
 //       through a first evening to the new table's lobby
-//       (smoke-first-table.mjs), and opened from the Start menu's entry
-//       (storeWorld below).
+//       (smoke-first-table.mjs); then a friend joining by room code, both
+//       ways round with the installed program beside it as the second
+//       player (smoke-room-code.mjs); and the app opened from the Start
+//       menu's entry (storeWorld below).
 //   node scripts/smoke-installed.mjs launch <app binary>
 //       Opens the app itself and checks it is still up 25 seconds later.
 //   node scripts/smoke-installed.mjs entries
@@ -342,7 +344,9 @@ function linksUnder(root) {
 // runner's temp folder, which the container leaves alone (the redirection
 // goes before the echo: "echo 0> file" would redirect handle 0 and write
 // nothing).
-async function storeWorld() {
+async function storeWorld(second) {
+  if (!second || !fs.existsSync(second)) fail("usage: store <second app binary> (the installed program, the second player of the room code check)");
+  second = path.resolve(second);
   const { identity, application } = storeNames();
   const found = powershell(`$p = Get-AppxPackage -Name '${identity}'; if ($p) { $p.PackageFamilyName + '|' + $p.InstallLocation }`);
   if (!found) fail(`the Store package ${identity} is not installed`);
@@ -380,19 +384,73 @@ async function storeWorld() {
   // It is started inside the package with a DevTools port, and its own words
   // and the world server's log are printed whichever way it goes.
   const port = 9300 + (process.pid % 500);
-  const [appScript, appOutput] = ["app.cmd", "app.log"].map((ext) => path.join(temp, `${name}-${ext}`));
   const evidence = path.join(temp, "odm-store-evidence");
   const profile = path.join(path.dirname(redirected), "open-dungeon-master-client");
-  runInPackage(family, application, appScript, ["set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`]);
-  const clicked = spawnSync(process.execPath, [path.join(path.dirname(self), "smoke-first-table.mjs"), String(port), evidence], {
-    stdio: "inherit",
-    timeout: 20 * 60_000,
-  });
   const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
-  powershell(`${appProcesses} | Stop-Process -Force`);
-  console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
+  const check = (script, ...rest) =>
+    spawnSync(process.execPath, [path.join(path.dirname(self), script), ...rest.map(String), evidence], { stdio: "inherit", timeout: 25 * 60_000 });
+  const tail = (file, lines = 40) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/).slice(-lines).join("\n") : "(none)");
+  let starts = 0;
+  // The Store app, started inside its package; its output goes to a file.
+  const startPackaged = () => {
+    starts += 1;
+    const [appScript, appOutput] = ["app.cmd", "app.log"].map((ext) => path.join(temp, `${name}-${starts}-${ext}`));
+    runInPackage(family, application, appScript, ["set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`]);
+    return appOutput;
+  };
+  // Its tunnel helper runs from the package's AppData, not its install
+  // folder, and would outlive it.
+  const stopPackaged = () =>
+    powershell(`@(${appProcesses}) + @(Get-Process cloudflared -ErrorAction SilentlyContinue) | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0`);
+  // The installed program beside it, each time on a profile of its own.
+  const outside = [];
+  const startOutside = (who, debugPort) => {
+    const dir = path.join(temp, `${name}-${who}`);
+    const output = fs.openSync(path.join(temp, `${name}-${who}.log`), "a");
+    const child = spawn(second, [`--user-data-dir=${dir}`, `--remote-debugging-port=${debugPort}`], { stdio: ["ignore", output, output] });
+    outside.push(child);
+    return dir;
+  };
+  const stopOutside = () => {
+    for (const child of outside.splice(0)) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  };
+
+  let appOutput = startPackaged();
+  const clicked = check("smoke-first-table.mjs", port);
+  console.log(`--- the app's own output\n${tail(appOutput)}`);
   console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
-  if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
+  if (clicked.status !== 0) {
+    stopPackaged();
+    fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
+  }
+
+  // A friend joins that table by its room code: the Store app, still at its
+  // lobby, shares its world from the Room code card, and the installed
+  // program is the second player who types the code (smoke-room-code.mjs).
+  // 0.35.0 came back from the Store's reviewers with "the Room Code does
+  // not function as expected": no check had ever shared a world from the
+  // window or typed a code into a second app.
+  startOutside("guest", port + 1);
+  const hosted = check("smoke-room-code.mjs", port, port + 1);
+  console.log(`--- the Store app's tunnel log\n${tail(path.join(profile, "tunnel.log"))}`);
+  stopOutside();
+  stopPackaged();
+  if (hosted.status !== 0) fail(`a friend could not join the Store app's table by its room code (${hosted.status ?? hosted.error?.message})`);
+
+  // And the other way round, which is the reviewers' second machine: the
+  // installed program hosts a first table of its own, and the Store app,
+  // opened again, is the friend who types its code.
+  await sleep(3000);
+  appOutput = startPackaged();
+  const hostProfile = startOutside("host", port + 2);
+  const seated = check("smoke-first-table.mjs", port + 2);
+  const joined = seated.status === 0 ? check("smoke-room-code.mjs", port + 2, port) : seated;
+  console.log(`--- the Store app's own output\n${tail(appOutput)}`);
+  console.log(`--- the hosting program's tunnel log\n${tail(path.join(hostProfile, "tunnel.log"))}`);
+  stopOutside();
+  stopPackaged();
+  if (joined.status !== 0) fail(`the Store app could not join a friend's table by its room code (${joined.status ?? joined.error?.message})`);
+
   // Nothing the app left in the package's AppData may be a link: twice a
   // junction there is what kept a campaign from opening (src/main/run-tree.ts).
   const links = linksUnder(profile);
@@ -420,7 +478,7 @@ else if (mode === "exe") {
   console.log(program);
 }
 else if (mode === "world") world(args[0], args[1], args[2]);
-else if (mode === "store") await storeWorld();
+else if (mode === "store") await storeWorld(args[0]);
 else if (mode === "launch") await launch(args[0]);
 else if (mode === "entries") checkEntries();
 else fail("usage: install | exe | world | store | launch | entries (see the top of this file)");
