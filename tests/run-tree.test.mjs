@@ -13,6 +13,7 @@ import {
   materializeRunTree,
   restoreLocalAssets,
   restoreModuleDirs,
+  runsFromStorePackage,
 } from "../dist/main/run-tree.js";
 
 function stage(root, files) {
@@ -174,39 +175,124 @@ function container(dir) {
   return { kept, seen, made, makeLink };
 }
 
-test("an alias whose link cannot name the path the tree is seen at names where the package is kept", () => {
+test("an alias whose link cannot name the path the tree is seen at becomes a copy of its package", () => {
   const dir = scratch();
   try {
     const { kept, seen, made, makeLink } = container(dir);
     stage(kept, {
-      "node_modules/mediasoup/package.json": "{}",
+      "node_modules/mediasoup/package.json": '{"name":"mediasoup"}',
+      "node_modules/mediasoup/lib/worker/index.js": "worker",
       [ALIASES_FILE]: JSON.stringify({ "mediasoup-f2b066850faeed90": "mediasoup" }),
     });
-    assert.equal(linkModuleAliases(seen, makeLink), 1);
+    assert.equal(linkModuleAliases(seen, { makeLink }), 1);
     const alias = path.join(seen, "node_modules/mediasoup-f2b066850faeed90");
-    assert.ok(fs.existsSync(path.join(alias, "package.json")), "the alias reaches its package");
-    assert.deepEqual(made, [path.join(seen, "node_modules/mediasoup"), fs.realpathSync.native(path.join(kept, "node_modules/mediasoup"))]);
-    assert.equal(linkModuleAliases(seen, makeLink), 0, "and is left alone at the next start");
+    assert.deepEqual(made, [path.join(seen, "node_modules/mediasoup")], "the link is tried once, by the path the tree is seen at");
+    assert.ok(!fs.lstatSync(alias).isSymbolicLink(), "no link is left at the alias");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(alias, "package.json"), "utf8")).name, "mediasoup");
+    assert.equal(fs.readFileSync(path.join(alias, "lib/worker/index.js"), "utf8"), "worker");
+    assert.equal(linkModuleAliases(seen, { makeLink }), 0, "and is left alone at the next start");
+    assert.equal(made.length, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("an alias no link can make reach its package stops the start instead of leaving the world without the module", () => {
+test("an alias no link can be made for at all is copied too", () => {
+  const dir = scratch();
+  stage(dir, {
+    "node_modules/mediasoup/package.json": '{"name":"mediasoup"}',
+    [ALIASES_FILE]: JSON.stringify({ "mediasoup-f2b066850faeed90": "mediasoup" }),
+  });
+  try {
+    const refused = () => {
+      throw new Error("no links here");
+    };
+    assert.equal(linkModuleAliases(dir, { makeLink: refused }), 1);
+    const alias = path.join(dir, "node_modules/mediasoup-f2b066850faeed90");
+    assert.ok(!fs.lstatSync(alias).isSymbolicLink());
+    assert.equal(JSON.parse(fs.readFileSync(path.join(alias, "package.json"), "utf8")).name, "mediasoup");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The Microsoft Store package (the Store's reviews of 0.34.2 and 0.35.0):
+// no alias is a link there, whatever a link would reach.
+test("asked for copies, every alias is a copy of its package: a link already there is replaced, and nothing links", () => {
+  const dir = scratch();
+  stage(dir, {
+    "node_modules/mediasoup/package.json": '{"name":"mediasoup"}',
+    "node_modules/mediasoup/node/lib/index.js": "lib",
+    "node_modules/@huggingface/transformers/package.json": '{"name":"@huggingface/transformers"}',
+    "node_modules/stemmer/package.json": '{"name":"stemmer"}',
+    // What a copy stopped half way leaves beside the name.
+    "node_modules/stemmer-0123456789abcdef.copying/half.js": "half",
+    [ALIASES_FILE]: JSON.stringify({
+      "mediasoup-f2b066850faeed90": "mediasoup",
+      "@huggingface/transformers-31f28a0eb9b916d1": "@huggingface/transformers",
+      "stemmer-0123456789abcdef": "stemmer",
+      "gone-0123456789abcdef": "gone",
+    }),
+  });
+  try {
+    const linked = path.join(dir, "node_modules/mediasoup-f2b066850faeed90");
+    // A link that reaches its package, as 0.35.0 left them.
+    fs.symlinkSync(path.join(dir, "node_modules/mediasoup"), linked, "junction");
+    const noLinks = () => assert.fail("a link was made where copies were asked for");
+    assert.equal(linkModuleAliases(dir, { copy: true, makeLink: noLinks }), 3);
+    for (const [alias, name] of [
+      ["mediasoup-f2b066850faeed90", "mediasoup"],
+      ["@huggingface/transformers-31f28a0eb9b916d1", "@huggingface/transformers"],
+      ["stemmer-0123456789abcdef", "stemmer"],
+    ]) {
+      const at = path.join(dir, "node_modules", alias);
+      assert.ok(!fs.lstatSync(at).isSymbolicLink(), `${alias} is a folder of its own`);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(at, "package.json"), "utf8")).name, name);
+      assert.ok(!fs.existsSync(`${at}.copying`), "nothing half copied is left beside it");
+    }
+    assert.equal(fs.readFileSync(path.join(linked, "node/lib/index.js"), "utf8"), "lib");
+    assert.ok(!fs.existsSync(path.join(dir, "node_modules/stemmer-0123456789abcdef/half.js")), "the half copy was not taken for the package");
+    assert.ok(!fs.existsSync(path.join(dir, "node_modules/gone-0123456789abcdef")));
+    assert.ok(fs.existsSync(path.join(dir, "node_modules/mediasoup/node/lib/index.js")), "the package itself was never touched");
+    assert.equal(linkModuleAliases(dir, { copy: true, makeLink: noLinks }), 0, "copies already made are left alone");
+    assert.equal(linkModuleAliases(dir), 0, "and a start that would link leaves them alone too");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a package that cannot be copied stops the start instead of leaving the world without the module", () => {
   const dir = scratch();
   stage(dir, {
     "node_modules/mediasoup/package.json": "{}",
     [ALIASES_FILE]: JSON.stringify({ "mediasoup-f2b066850faeed90": "mediasoup" }),
   });
   try {
+    // A file where the half copy goes: nothing can be copied over it.
     const alias = path.join(dir, "node_modules/mediasoup-f2b066850faeed90");
-    const dangling = (_target, link) => fs.symlinkSync(path.join(dir, "nowhere"), link, "junction");
-    assert.throws(() => linkModuleAliases(dir, dangling), /could not be linked/);
-    assert.throws(() => fs.lstatSync(alias), { code: "ENOENT" }, "no dead link is left behind");
+    fs.mkdirSync(`${alias}.copying`);
+    fs.writeFileSync(path.join(`${alias}.copying`, "package.json"), "x");
+    fs.chmodSync(path.join(dir, "node_modules"), 0o555);
+    const blocked = process.platform !== "win32" && process.getuid?.() !== 0;
+    try {
+      if (blocked) assert.throws(() => linkModuleAliases(dir, { copy: true }), /could not be put in place/);
+    } finally {
+      fs.chmodSync(path.join(dir, "node_modules"), 0o755);
+    }
+    if (blocked) assert.throws(() => fs.lstatSync(alias), { code: "ENOENT" }, "no part of a package is left at the alias");
     assert.ok(fs.existsSync(path.join(dir, "node_modules/mediasoup/package.json")), "the package itself was never touched");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the Store package is known by where it is installed, in the app and in the binary run as Node", () => {
+  const exe = "C:\\Program Files\\WindowsApps\\lebbi.OpenGameMaster_0.35.0.0_x64__bmaq5bgdfpmha\\app\\Open Game Master.exe";
+  assert.equal(runsFromStorePackage(exe, "win32", false), true, "by its folder, when Electron's own flag is not set (Node mode)");
+  assert.equal(runsFromStorePackage("D:\\WindowsApps\\pkg\\app\\app.exe", "win32", false), true, "on another drive");
+  assert.equal(runsFromStorePackage("C:\\Users\\a\\AppData\\Local\\Programs\\Open Game Master\\Open Game Master.exe", "win32", false), false, "the installer's copy");
+  assert.equal(runsFromStorePackage("C:\\anywhere\\app.exe", "win32", true), true, "by Electron's flag");
+  assert.equal(runsFromStorePackage("/opt/WindowsApps/open-game-master", "linux", false), false);
 });
 
 test("an alias that reaches the wrong package is replaced; a plain folder at an alias name is left alone", () => {

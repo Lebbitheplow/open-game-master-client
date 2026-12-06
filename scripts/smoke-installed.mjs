@@ -129,25 +129,33 @@ async function launch(binary) {
   console.log("the app started and stayed up");
 }
 
-// Every alias the run tree lists must reach its package: a link left
-// pointing into local-server.new, or at nothing, fails here.
+// Every alias the run tree lists must hold its package: a link left
+// pointing into local-server.new, or at nothing, fails here. In the
+// Microsoft Store package an alias is a copy of its package, never a link
+// (src/main/run-tree.ts), and a link there fails too.
 function checkAliases(runDir) {
   const file = path.join(runDir, "odm-module-aliases.json");
   if (!fs.existsSync(file)) return 0;
   const aliases = JSON.parse(fs.readFileSync(file, "utf8"));
+  const store = /[\\/]WindowsApps[\\/]/i.test(process.execPath);
   let checked = 0;
   for (const [alias, real] of Object.entries(aliases)) {
     const link = path.join(runDir, "node_modules", alias);
     const target = path.join(runDir, "node_modules", real);
     if (!fs.existsSync(target)) continue;
-    let reached = "";
-    try {
-      reached = fs.realpathSync.native(link);
-    } catch (error) {
-      refuse(`module alias ${alias} reaches nothing (${error.message})`);
+    const manifest = (dir) => fs.readFileSync(path.join(dir, "package.json"), "utf8");
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      if (store) refuse(`module alias ${alias} is a link in the Store package, where it must be a copy`);
+      let reached = "";
+      try {
+        reached = fs.realpathSync.native(link);
+      } catch (error) {
+        refuse(`module alias ${alias} reaches nothing (${error.message})`);
+      }
+      if (reached !== fs.realpathSync.native(target)) refuse(`module alias ${alias} reaches ${reached}, not ${target}`);
     }
-    if (reached !== fs.realpathSync.native(target)) refuse(`module alias ${alias} reaches ${reached}, not ${target}`);
-    if (!fs.existsSync(path.join(link, "package.json"))) refuse(`module alias ${alias} has no package.json through the link`);
+    if (!fs.existsSync(path.join(link, "package.json"))) refuse(`module alias ${alias} has no package.json`);
+    if (manifest(link) !== manifest(target)) refuse(`module alias ${alias} is not ${real}`);
     checked += 1;
   }
   return checked;
@@ -242,7 +250,15 @@ async function inside(phase, work) {
     // release can carry the same version number as the last release, but
     // never the same build).
     const builtAt = String(JSON.parse(fs.readFileSync(path.join(runDir, "odm-payload.json"), "utf8")).builtAt ?? "");
-    console.log(`app ${appVersion}, server ${providers.version ?? "?"}, world ${instanceId}, ${aliases} module aliases reach their packages`);
+    // The database module is one of the aliases, and a server that cannot
+    // load it says one line and carries on with the engine that cannot
+    // encrypt: the world looks well until the next alias is asked for (the
+    // Store's "Could not load the campaign"). Asked of this build only, like
+    // sharp above.
+    if (phase !== "seed" && /SQLite engine cannot encrypt/.test(logTail(local.logFile, 200))) {
+      refuse("the world's database module did not load: its server fell back to the engine that cannot encrypt");
+    }
+    console.log(`app ${appVersion}, server ${providers.version ?? "?"}, world ${instanceId}, ${aliases} module aliases hold their packages`);
 
     if (phase === "seed") {
       // The folder installed world packs go in; a fresh tree may not have it yet.
@@ -285,25 +301,12 @@ function powershell(command) {
   return result.stdout.trim();
 }
 
-// Runs a batch script inside the installed package (a process started any
-// other way is outside its container). ODM_STORE_TRUST=medium runs it as a
-// player's own programs run, at medium integrity: a hosted runner's shell is
-// an administrator's, and Windows treats what an administrator's process
-// makes (a junction among them) differently from what a player's does.
+// Runs a batch script inside the installed package: a process started any
+// other way is outside its container and sees the plain disk. The command
+// gives back no output and no exit code, so the script writes its own.
 function runInPackage(family, application, script, lines) {
-  const inner = process.env.ODM_STORE_TRUST === "medium" ? script.replace(/\.cmd$/, "-inner.cmd") : script;
-  fs.writeFileSync(inner, ["@echo off", `whoami /groups | findstr /c:"Mandatory Label" > "${script}.level"`, ...lines, ""].join("\r\n"));
-  if (inner !== script) fs.writeFileSync(script, ["@echo off", `runas /trustlevel:0x20000 "cmd.exe /c \\"${inner}\\""`, ""].join("\r\n"));
+  fs.writeFileSync(script, ["@echo off", ...lines, ""].join("\r\n"));
   powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
-}
-
-// The integrity level a script run by runInPackage found itself at.
-function levelOf(script) {
-  try {
-    return fs.readFileSync(`${script}.level`, "utf8").replace(/\s+/g, " ").trim() || "(unknown level)";
-  } catch {
-    return "(unknown level)";
-  }
 }
 
 // A clean install's world, started and its first table opened by the
@@ -342,7 +345,6 @@ async function storeWorld() {
     await sleep(1000);
   }
   console.log(fs.readFileSync(output, "utf8").trimEnd());
-  console.log(`it ran at ${levelOf(script)}`);
   const status = fs.readFileSync(done, "utf8").trim();
   if (status !== "0") fail(`the start phase failed inside the package (${status})`);
   if (!fs.existsSync(path.join(redirected, "userData", "local-server"))) {
@@ -368,7 +370,6 @@ async function storeWorld() {
   });
   const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
   powershell(`${appProcesses} | Stop-Process -Force`);
-  console.log(`the app ran at ${levelOf(appScript)}`);
   console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
   console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
   if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);

@@ -38,7 +38,7 @@ async function shellPage(timeout) {
 }
 
 async function connect(page) {
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  const socket = new globalThis.WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
     socket.onerror = () => reject(new Error("the DevTools socket did not open"));

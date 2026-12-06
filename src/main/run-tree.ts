@@ -30,16 +30,20 @@ import { MARKER, PayloadStore } from "./payload-store";
 // and linkModuleAliases replaces an alias that no longer reaches its
 // package.
 //
-// And what the link names matters. The Microsoft Store package runs in a
+// And in the Microsoft Store package nothing is linked at all. It runs in a
 // container that keeps everything the app writes under AppData in the
 // package's own folder (AppData\Local\Packages\<family>\LocalCache) while
-// the app goes on seeing it at the AppData path. Windows does not make that
-// translation when it follows a junction, so a junction naming the path the
-// app sees reached nothing: the database module fell back to the engine
-// that cannot encrypt, and the first campaign opened answered "Could not
-// load the campaign" (the Store's review of 0.34.2). So a link is checked
-// the moment it is made, and one that does not reach its package is made
-// again naming where the package is on the disk (linkAlias).
+// the app goes on seeing it at the AppData path, and links do not live well
+// there. A junction naming the path the app sees reached nothing (the
+// Store's review of 0.34.2: the database module fell back to the engine that
+// cannot encrypt and no campaign opened). 0.35.0 named where the package is
+// on the disk instead, which reached its package on every Windows we could
+// run it on, and the Store's reviewers still met "Could not load the
+// campaign": the one module that page's request loads and no earlier one
+// does (the stemmer) is an alias. So in the Store package an alias is a copy
+// of its package, loaded as every other package in the tree is (the four
+// are about 25 MB together), and anywhere else a link that does not reach
+// its package gives way to a copy too (placeAlias).
 
 export const MODULES_DIR = "modules";
 export const ALIASES_FILE = "odm-module-aliases.json";
@@ -82,16 +86,38 @@ export function restoreModuleDirs(root: string): number {
   return found.length;
 }
 
-// Makes every alias in ALIASES_FILE a link to its package under `root`'s
-// node_modules, in place: an alias that already reaches its package is left
-// alone, one that reaches nothing (a junction made in local-server.new, or a
-// package folder gone) or something else is replaced, and a plain folder at
-// an alias name is somebody's own and left alone. Answers how many links it
-// made, and throws when an alias cannot be made to reach its package: a
-// world started without one runs with no encryption and opens no campaign.
-// Cheap when all is well, so it runs before every start. `makeLink` is the
-// tests' way in.
-export function linkModuleAliases(root: string, makeLink: MakeLink = junction): number {
+export type MakeLink = (target: string, link: string) => void;
+
+export interface AliasOptions {
+  // Every alias a copy of its package, never a link: the Microsoft Store
+  // package (above).
+  copy?: boolean;
+  // The tests' way in.
+  makeLink?: MakeLink;
+}
+
+// Whether this process runs from the Microsoft Store package. Electron says
+// so of its own process only (process.windowsStore), and the world is also
+// started by the same binary in Node mode (the release's install check),
+// where it does not; a package is always installed under a WindowsApps
+// folder, on whichever drive.
+export function runsFromStorePackage(
+  execPath: string = process.execPath,
+  platform: string = process.platform,
+  windowsStore: boolean = process.windowsStore === true,
+): boolean {
+  return windowsStore || (platform === "win32" && /[\\/]WindowsApps[\\/]/i.test(execPath));
+}
+
+// Puts every alias in ALIASES_FILE at its name under `root`'s node_modules,
+// in place: a link to its package, or with `copy` a copy of it. An alias
+// already there and good is left alone; a link that reaches nothing (a
+// junction made in local-server.new, or a package folder gone) or something
+// else is replaced, as is any link at all when copies are asked for; and a
+// plain folder at an alias name is a copy made earlier, or somebody's own,
+// and left alone. Answers how many it made. Cheap when all is well, so it
+// runs before every start.
+export function linkModuleAliases(root: string, options: AliasOptions = {}): number {
   const file = path.join(root, ALIASES_FILE);
   if (!fs.existsSync(file)) return 0;
   const aliases = JSON.parse(fs.readFileSync(file, "utf8")) as ModuleAliases;
@@ -102,47 +128,70 @@ export function linkModuleAliases(root: string, makeLink: MakeLink = junction): 
     const link = path.join(modules, alias);
     if (!fs.existsSync(target)) continue;
     const state = aliasState(link, target);
-    if (state === "good") continue;
-    if (state === "stale") removeLink(link);
+    if (state === "copy" || (state === "link" && !options.copy)) continue;
+    if (state !== "missing") removeLink(link);
     fs.mkdirSync(path.dirname(link), { recursive: true });
-    linkAlias(link, target, makeLink);
+    placeAlias(link, target, options);
     made += 1;
   }
   return made;
 }
 
-export type MakeLink = (target: string, link: string) => void;
-
 const junction: MakeLink = (target, link) => fs.symlinkSync(target, link, "junction");
 
-// Links `link` to `target` by the path the tree is seen at, as always, and
-// when that link does not reach the package, by the package's own place on
-// the disk (the Store package's container, above). The second name is only
-// ever a fallback: on a mapped or substituted drive it is a path a junction
-// cannot hold, and there the first one works.
-function linkAlias(link: string, target: string, makeLink: MakeLink): void {
-  for (const named of [path.relative(path.dirname(link), target), fs.realpathSync.native(target)]) {
-    makeLink(named, link);
-    if (aliasState(link, target) === "good") return;
-    removeLink(link);
+// Links `link` to `target` by the path the tree is seen at, and when that
+// link does not reach the package (or no link is wanted) copies the package
+// there instead. A world started without one of these modules runs with no
+// encryption and opens no campaign, so a copy that cannot be made stops the
+// start.
+function placeAlias(link: string, target: string, options: AliasOptions): void {
+  if (!options.copy) {
+    try {
+      (options.makeLink ?? junction)(path.relative(path.dirname(link), target), link);
+      if (aliasState(link, target) === "link") return;
+      removeLink(link);
+    } catch {
+      // No link could be made here at all: the copy below.
+    }
   }
-  throw new Error(`The world's server files could not be linked: ${link} does not reach ${target}.`);
+  // Copied beside its name and renamed onto it, so a folder at an alias name
+  // is always a whole package, whatever stopped the last copy.
+  const partial = `${link}.copying`;
+  try {
+    fs.rmSync(partial, { recursive: true, force: true });
+    fs.cpSync(target, partial, { recursive: true, dereference: true });
+    fs.renameSync(partial, link);
+  } catch (error) {
+    try {
+      fs.rmSync(partial, { recursive: true, force: true });
+    } catch {
+      // What stopped the copy may keep its leavings too; the next start clears them.
+    }
+    throw new Error(
+      `The world's server files could not be put in place: ${link} could not be made from ${target} (${error instanceof Error ? error.message : String(error)}).`,
+    );
+  }
 }
 
-// What stands at an alias path: nothing, a link (or folder) that reaches
-// the package, or a link that reaches nothing or the wrong place. Resolved
-// through the OS (realpath native) so a junction's stored path and a
-// folder's own path compare equal on Windows whatever their case.
-function aliasState(link: string, target: string): "missing" | "good" | "stale" {
+// What stands at an alias path: nothing, a folder of its own (a copy), a
+// link that reaches the package, or a link that reaches nothing or the wrong
+// place. A link is followed twice: through the OS (realpath native), so a
+// junction's stored path and a folder's own path compare equal on Windows
+// whatever their case, and the way Node's module loader walks a path, part
+// by part and reading the link's stored target, which is how the server
+// will come to the package.
+function aliasState(link: string, target: string): "missing" | "copy" | "link" | "stale" {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(link);
   } catch {
     return "missing";
   }
-  if (!stat.isSymbolicLink()) return "good";
+  if (!stat.isSymbolicLink()) return "copy";
   try {
-    return fs.realpathSync.native(link) === fs.realpathSync.native(target) ? "good" : "stale";
+    if (fs.realpathSync.native(link) !== fs.realpathSync.native(target)) return "stale";
+    fs.realpathSync(link);
+    return "link";
   } catch {
     return "stale";
   }

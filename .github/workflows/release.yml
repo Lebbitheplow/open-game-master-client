@@ -45,7 +45,8 @@
 # Before the draft goes live: the Windows installer is installed over the
 # previous release on a clean runner and its world must come back whole
 # (windows-install), the Microsoft Store package is installed and must open
-# a table as the package (store-install), and the signed Android APK must
+# a table as the package, asked of its server and clicked through in its own
+# window (store-install), and the signed Android APK must
 # start on an emulator (android-launch). Every file a tag publishes gets a build provenance
 # attestation, which `gh attestation verify <file> --repo
 # Lebbitheplow/open-game-master-client` checks; the downloads are not
@@ -695,11 +696,14 @@ jobs:
   # runner as the Store installs it (signed here as its publisher, which the
   # Store does on upload) and run as the package: a clean install's world
   # under the AppData the package's container redirects, its first table
-  # opened, and the app itself opened from its Start menu entry. The Store's
-  # reviewers are otherwise the first to run this package: 0.34.2 came back
-  # with "Could not load the campaign", every module alias dead inside the
-  # container (src/main/run-tree.ts), which the installer's check above
-  # cannot see. scripts/smoke-installed.mjs store says what is checked.
+  # opened, then the app itself clicked through a first evening to a new
+  # table's lobby, as the Store's reviewers do, and opened from its Start
+  # menu entry. The reviewers are otherwise the first to run this package:
+  # 0.34.2 came back with "Could not load the campaign", every module alias
+  # dead inside the container (src/main/run-tree.ts), and 0.35.0 came back
+  # with it again after passing this check as it then was, which asked the
+  # world's server for a table and never opened one in the window.
+  # scripts/smoke-installed.mjs store says what is checked.
   store-install:
     needs: desktop
     runs-on: windows-latest
@@ -726,8 +730,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "signtool exited with $LASTEXITCODE" }
           Add-AppxPackage -Path $package
           Get-AppxPackage | Where-Object { $_.InstallLocation -like '*OpenGameMaster*' } | Format-List Name, Version, InstallLocation, PackageFamilyName
-      - name: The package's world starts in its own AppData, opens a table, and the app opens
+      - name: The package's world starts in its own AppData, a first table opens in its window, and the app opens
         run: node scripts/smoke-installed.mjs store
+      - name: Keep what the window showed when a table did not open
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-install-evidence
+          path: ${{ runner.temp }}/odm-store-evidence
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The signed, minified x86_64 APK this run built, installed on an
   # emulator and started: what debug builds and unit tests never run.
