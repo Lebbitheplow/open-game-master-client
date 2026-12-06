@@ -5,7 +5,8 @@
 # bundle, and the signed Android APK. The in-app updater reads latest.yml
 # (NSIS) and latest-linux.yml (AppImage) straight from the release assets.
 # The Windows job also packs the Microsoft Store package, which stays a
-# workflow artifact (microsoft-store-package) for upload to Partner Center.
+# workflow artifact (microsoft-store-package); store-submit.yml sends it to
+# Partner Center once the release is promoted to stable.
 # The snap job builds the Snap Store package and uploads a tag's to the
 # snap's beta channel; snap-promote.yml moves it to stable on promotion.
 #
@@ -260,10 +261,10 @@ jobs:
           path: release/*.exe
           retention-days: 3
       # The Microsoft Store package, packed from the same unpacked app the
-      # installer holds (electron-builder.yml appx). It is kept with the run
-      # for upload to Partner Center and never published to the release:
-      # it is unsigned until the Store signs it, and Windows refuses an
-      # unsigned package anywhere else.
+      # installer holds (electron-builder.yml appx). It is kept with the run,
+      # where store-submit.yml fetches it for Partner Center, and never
+      # published to the release: it is unsigned until the Store signs it,
+      # and Windows refuses an unsigned package anywhere else.
       - name: Build the Microsoft Store package
         if: runner.os == 'Windows'
         run: npx electron-builder --win appx --prepackaged release/win-unpacked --publish never

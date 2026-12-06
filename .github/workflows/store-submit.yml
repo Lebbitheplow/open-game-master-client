@@ -1,0 +1,109 @@
+# A client release promoted to stable (`gh release edit vX.Y.Z
+# --prerelease=false --latest`, docs/releases.md in the server repository)
+# sends the Microsoft Store package its tag built to Partner Center as the
+# app's next submission, so the Store carries the build the GitHub release
+# does. The Store has one channel and its certification takes hours to days,
+# so only a promoted release goes there, as the snap's stable channel takes
+# only a promoted release (snap-promote.yml). scripts/store-submit.mjs says
+# what the submission does.
+#
+# The package is the microsoft-store-package artifact of the tag's release
+# run, and it goes up only when that run's store-install job passed: the
+# package installed, a first table opened in its window and a friend joined
+# by room code both ways (release.yml). The artifact is kept 30 days, so a
+# release promoted later than that is sent by running the release workflow
+# again and giving this one that run.
+#
+# By hand (workflow_dispatch): with a tag, the same thing for that tag, a
+# beta too; with a run, the package of that release run, which may be a dry
+# run on a branch. That is the way back in after a rejection: fix, dry run,
+# submit the dry run's package.
+#
+# GitHub sends no release event for changes the workflow token makes, so a
+# release published straight as stable by release.yml (PUBLISH_AS_BETA
+# unset) is sent by running this by hand with its tag.
+#
+# It signs in as a Microsoft Entra application that Partner Center knows:
+#   1. Partner Center > Account settings > User management > Microsoft Entra
+#      applications: add an application with the Manager role (the account
+#      must be associated with an Entra tenant first, Account settings >
+#      Tenants).
+#   2. Open that application there: its Tenant ID and Client ID are shown,
+#      and "Add new key" gives the secret, once.
+#   3. The product id is the app's Store ID (Partner Center > the app >
+#      Product identity; it is also the end of the Store listing's address).
+# They are the repository secrets MS_STORE_TENANT_ID, MS_STORE_CLIENT_ID and
+# MS_STORE_CLIENT_SECRET and the repository variable MS_STORE_PRODUCT_ID.
+# Without them the run says the package was not sent and passes.
+name: store-submit
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose Store package goes to Partner Center (vX.Y.Z)"
+        required: false
+        type: string
+      run:
+        description: "Or the id of the release run whose package goes (a dry run's too)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+# One submission at a time: a second would replace the first mid-upload.
+concurrency:
+  group: store-submit
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Fetch the package its release run built and checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ inputs.run }}
+        run: |
+          run="$RUN"
+          if [ -z "$run" ]; then
+            if [ -z "$TAG" ]; then
+              echo "::error::give a release tag or a release run"
+              exit 1
+            fi
+            # A tag's run is listed under the tag's name.
+            run=$(gh run list --workflow release.yml --event push --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -z "$run" ]; then
+              echo "::error::found no release run for $TAG"
+              exit 1
+            fi
+          fi
+          echo "release run $run"
+          checked=$(gh run view "$run" --json jobs --jq '[.jobs[] | select(.name == "store-install") | .conclusion] | last // "missing"')
+          if [ "$checked" != success ]; then
+            echo "::error::run $run's check of the Store package (store-install) is $checked, so its package is not sent"
+            exit 1
+          fi
+          gh run download "$run" --name microsoft-store-package --dir store
+          ls -l store
+      - name: Send it to Partner Center
+        env:
+          MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+          MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+          MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
+        run: node scripts/store-submit.mjs store/*.appx "${TAG#v}"
