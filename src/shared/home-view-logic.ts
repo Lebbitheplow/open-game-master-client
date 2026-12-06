@@ -177,6 +177,23 @@ function slotLive(host: HomeHost, localWakes: boolean): boolean {
   return rowAction(host) === "open" && !host.stale;
 }
 
+// Whether Settings asks this computer's own world if the account signed in to
+// it is an admin, to offer its Admin panel beside Open (client PR #167). Only
+// a world that is already running is asked: asking would wake a sleeping one
+// for a screen that only lists settings. A world not started yet, or with no
+// account, has nobody to ask about. The phone keeps its one Open button.
+export function asksLocalAdmin(local: Pick<LocalStatus, "state" | "firstRun" | "hasAccount">, android: boolean): boolean {
+  return !android && local.state === "running" && !local.firstRun && local.hasAccount;
+}
+
+// The world's own answer (GET /api/auth/me) is what offers the button, and
+// only a plain yes: a world that did not answer, a session it no longer
+// knows and a player's account all offer nothing.
+export function saysLocalAdmin(me: unknown): boolean {
+  const user = (me as { user?: { isAdmin?: unknown } | null } | null | undefined)?.user;
+  return user?.isAdmin === true;
+}
+
 // Whether a save slot offers Delete: the owner's alone, as on the website.
 export function canDeleteFromHome(host: HomeHost, campaign: HomeCampaign, localWakes = false): boolean {
   return campaign.role === "owner" && slotLive(host, localWakes);

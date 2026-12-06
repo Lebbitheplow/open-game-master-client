@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   agoLabel,
+  asksLocalAdmin,
+  saysLocalAdmin,
   buildGroups,
   campaignLine,
   canDeleteFromHome,
@@ -350,4 +352,30 @@ test("a table between sessions says so, and when it meets next, instead of a bar
   assert.equal(titleEyebrow(campaign()), "Continue your tale");
   assert.equal(nextSessionLine(campaign()), "");
   assert.equal(sessionWhen("not a date"), "");
+});
+
+test("Settings asks only a running desktop world with an account whether its account is an admin", () => {
+  const running = { state: "running", firstRun: false, hasAccount: true };
+  assert.equal(asksLocalAdmin(running, false), true);
+  assert.equal(asksLocalAdmin(running, true), false, "the phone keeps its one Open button");
+  // A fresh profile: the world was never started, or has no account yet.
+  assert.equal(asksLocalAdmin({ ...running, firstRun: true }, false), false);
+  assert.equal(asksLocalAdmin({ ...running, hasAccount: false }, false), false);
+  // Asleep or not up: asking would wake it, so nothing is asked or shown.
+  for (const state of ["stopped", "starting", "error", "unavailable"]) {
+    assert.equal(asksLocalAdmin({ ...running, state }, false), false, state);
+  }
+});
+
+test("only the world's plain yes offers the Admin panel button", () => {
+  assert.equal(saysLocalAdmin({ user: { id: "u1", isAdmin: true } }), true);
+  // A player's account, a session the world no longer knows, no answer.
+  assert.equal(saysLocalAdmin({ user: { id: "u2", isAdmin: false } }), false);
+  assert.equal(saysLocalAdmin({ user: { id: "u2" } }), false);
+  assert.equal(saysLocalAdmin({ user: null }), false);
+  assert.equal(saysLocalAdmin({}), false);
+  assert.equal(saysLocalAdmin(null), false);
+  assert.equal(saysLocalAdmin(undefined), false);
+  assert.equal(saysLocalAdmin({ user: { isAdmin: "true" } }), false, "nothing but true itself");
+  assert.equal(saysLocalAdmin({ user: { isAdmin: 1 } }), false);
 });

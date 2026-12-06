@@ -26,6 +26,7 @@ import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
 import { PAD_LEGEND, deckStatusLine, type DeckChoice } from "../shared/deck.js";
 import { describePreview, formatBytes, type WorldPreview } from "../shared/world-transfer.js";
 import { RESET_PHRASE, describeVerify } from "../shared/diagnostics.js";
+import { asksLocalAdmin, saysLocalAdmin } from "../shared/home-view-logic.js";
 import { forgetSteamNote, steamRows } from "./steam.js";
 import { startAppTour } from "./tour.js";
 import { forgetWorldMedia, worldMediaSection } from "./world-media.js";
@@ -185,6 +186,11 @@ function appSection(): HTMLElement {
   return card;
 }
 
+// The account this computer's running world last confirmed as an admin, kept
+// only so a redraw shows the Admin panel button at once. The world is asked
+// again on every draw and its answer stands.
+let confirmedAdmin = "";
+
 function deviceSection(): HTMLElement | null {
   const local = state.local;
   if (local.state === "unavailable") return null;
@@ -208,18 +214,27 @@ function deviceSection(): HTMLElement | null {
   const account = button("secondary", "Open", () => void openLocal("/settings"), "user");
   const profile = row("Your name and avatar in this world", account);
   body.append(profile);
-  if (!isAndroid && local.state === "running" && local.hasAccount) {
+  if (asksLocalAdmin(local, isAndroid)) {
     // Ask the running world who is signed in, without waking it just to
     // show Settings. The Admin page also checks the session on entry.
-    void window.odm.hostSession("local").then(async (session) => {
-      if (!session) return;
-      const me = await new HostClient(session).json<{ user?: { isAdmin?: boolean } | null }>("/api/auth/me");
-      if (me?.user?.isAdmin === true && profile.isConnected) {
-        const admin = button("secondary", "", () => void openLocal("/admin"), "gear");
-        admin.append(localizeShellText(el("span"), "Admin panel"));
-        profile.append(admin);
-      }
-    }).catch(() => undefined);
+    const admin = button("secondary", "", () => void openLocal("/admin"), "gear");
+    admin.append(localizeShellText(el("span"), "Admin panel"));
+    const offer = (on: boolean): void => {
+      if (on) profile.append(admin);
+      else admin.remove();
+    };
+    // Every status event redraws this screen: without the last answer the
+    // button dropped out and came back each time the world was asked again.
+    offer(confirmedAdmin !== "" && confirmedAdmin === local.username);
+    const asked = local.username;
+    void window.odm
+      .hostSession("local")
+      .then(async (session) => (session ? saysLocalAdmin(await new HostClient(session).json<unknown>("/api/auth/me")) : false))
+      .catch(() => false)
+      .then((isAdmin) => {
+        confirmedAdmin = isAdmin ? asked : "";
+        offer(isAdmin);
+      });
   }
   const share = el("div", "settings-share");
   share.append(el("span", "settings-label", isAndroid ? "Share online" : "Sharing"));
