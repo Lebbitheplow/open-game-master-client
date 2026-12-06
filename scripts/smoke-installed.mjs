@@ -356,9 +356,7 @@ public static class AsAPlayer {
 function runInPackage(family, application, script, lines) {
   const player = process.env.ODM_STORE_TRUST === "medium";
   const inner = player ? script.replace(/\.cmd$/, "-inner.cmd") : script;
-  // A process started in the package has none of this one's environment.
-  const carried = process.env.ODM_STORE_OLD_LINKS ? ["set ODM_STORE_OLD_LINKS=1"] : [];
-  fs.writeFileSync(inner, ["@echo off", `whoami /groups > "${script}.level" 2>&1 < nul`, ...carried, ...lines, ""].join("\r\n"));
+  fs.writeFileSync(inner, ["@echo off", `whoami /groups | findstr /c:"Mandatory Label" > "${script}.level"`, ...lines, ""].join("\r\n"));
   if (player) {
     const helper = script.replace(/\.cmd$/, "-as-a-player.ps1");
     fs.writeFileSync(helper, AS_A_PLAYER);
@@ -376,8 +374,7 @@ function levelOf(script) {
       return "";
     }
   };
-  const level = /Mandatory Label\\(\w+ Mandatory Level)/.exec(read(`${script}.level`))?.[1];
-  return level || `(unknown level: ${read(`${script}.level`).slice(0, 200)}; started: ${read(`${script.replace(/\.cmd$/, "-inner.cmd")}.started`) || "?"}; ${read(`${script}.helper`).slice(0, 400)})`;
+  return read(`${script}.level`) || `(unknown level; started: ${read(`${script.replace(/\.cmd$/, "-inner.cmd")}.started`) || "?"}; ${read(`${script}.helper`).slice(0, 400)})`;
 }
 
 // Every symbolic link and junction under `root`, by path.
