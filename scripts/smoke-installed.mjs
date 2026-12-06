@@ -285,6 +285,27 @@ function powershell(command) {
   return result.stdout.trim();
 }
 
+// Runs a batch script inside the installed package (a process started any
+// other way is outside its container). ODM_STORE_TRUST=medium runs it as a
+// player's own programs run, at medium integrity: a hosted runner's shell is
+// an administrator's, and Windows treats what an administrator's process
+// makes (a junction among them) differently from what a player's does.
+function runInPackage(family, application, script, lines) {
+  const inner = process.env.ODM_STORE_TRUST === "medium" ? script.replace(/\.cmd$/, "-inner.cmd") : script;
+  fs.writeFileSync(inner, ["@echo off", `whoami /groups | findstr /c:"Mandatory Label" > "${script}.level"`, ...lines, ""].join("\r\n"));
+  if (inner !== script) fs.writeFileSync(script, ["@echo off", `runas /trustlevel:0x20000 "cmd.exe /c \\"${inner}\\""`, ""].join("\r\n"));
+  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+}
+
+// The integrity level a script run by runInPackage found itself at.
+function levelOf(script) {
+  try {
+    return fs.readFileSync(`${script}.level`, "utf8").replace(/\s+/g, " ").trim() || "(unknown level)";
+  } catch {
+    return "(unknown level)";
+  }
+}
+
 // A clean install's world, started and its first table opened by the
 // installed Store package itself. What the package changes is where the
 // world lives: Windows runs it in a container that redirects everything
@@ -310,12 +331,8 @@ async function storeWorld() {
   const redirected = path.join(process.env.LOCALAPPDATA ?? "", "Packages", family, "LocalCache", "Roaming", name);
   const temp = process.env.RUNNER_TEMP || process.env.TEMP || fail("no temp folder");
   const [script, output, done] = ["cmd", "log", "exit"].map((ext) => path.join(temp, `${name}.${ext}`));
-  fs.writeFileSync(
-    script,
-    ["@echo off", "set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`, ""].join("\r\n"),
-  );
   console.log(`running the start phase as ${family}, from ${location}`);
-  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+  runInPackage(family, application, script, ["set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`]);
   const finished = () => fs.existsSync(done) && fs.readFileSync(done, "utf8").trim() !== "";
   for (let waited = 0; !finished(); waited += 1000) {
     if (waited > 10 * 60_000) {
@@ -325,6 +342,7 @@ async function storeWorld() {
     await sleep(1000);
   }
   console.log(fs.readFileSync(output, "utf8").trimEnd());
+  console.log(`it ran at ${levelOf(script)}`);
   const status = fs.readFileSync(done, "utf8").trim();
   if (status !== "0") fail(`the start phase failed inside the package (${status})`);
   if (!fs.existsSync(path.join(redirected, "userData", "local-server"))) {
@@ -343,14 +361,14 @@ async function storeWorld() {
   const [appScript, appOutput] = ["app.cmd", "app.log"].map((ext) => path.join(temp, `${name}-${ext}`));
   const evidence = path.join(temp, "odm-store-evidence");
   const profile = path.join(path.dirname(redirected), "open-dungeon-master-client");
-  fs.writeFileSync(appScript, ["@echo off", "set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`, ""].join("\r\n"));
-  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${appScript}"' -PreventBreakaway`);
+  runInPackage(family, application, appScript, ["set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`]);
   const clicked = spawnSync(process.execPath, [path.join(path.dirname(self), "smoke-first-table.mjs"), String(port), evidence], {
     stdio: "inherit",
     timeout: 20 * 60_000,
   });
   const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
   powershell(`${appProcesses} | Stop-Process -Force`);
+  console.log(`the app ran at ${levelOf(appScript)}`);
   console.log(`--- the app's own output\n${fs.existsSync(appOutput) ? fs.readFileSync(appOutput, "utf8").trimEnd().split(/\r?\n/).slice(-40).join("\n") : "(none)"}`);
   console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
   if (clicked.status !== 0) fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);

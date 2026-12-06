@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+        trust: [runner, medium]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -51,6 +52,8 @@ jobs:
           Get-AppxPackage | Where-Object { $_.InstallLocation -like '*OpenGameMaster*' } | Format-List Name, Version, InstallLocation, PackageFamilyName
       - name: The package's world starts, and a first table opens in its window
         run: node scripts/smoke-installed.mjs store
+        env:
+          ODM_STORE_TRUST: ${{ matrix.trust }}
       - name: What the package left on the disk
         if: always()
         shell: powershell
@@ -72,6 +75,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: store-evidence-${{ matrix.os }}
+          name: store-evidence-${{ matrix.os }}-${{ matrix.trust }}
           path: ${{ runner.temp }}/odm-store-evidence
           if-no-files-found: ignore
