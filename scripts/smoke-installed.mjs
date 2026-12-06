@@ -226,11 +226,15 @@ async function inside(phase, work) {
     const aliases = checkAliases(runDir);
     // The embedding runtime (@huggingface/transformers) imports sharp when it
     // loads: a run tree whose sharp does not load in this app had no
-    // embeddings and no built-in dictation (issue 1265).
-    try {
-      createRequire(path.join(runDir, "server.js"))("sharp");
-    } catch (error) {
-      refuse(`sharp does not load from the run tree, so the embedding model cannot (${error instanceof Error ? error.message : String(error)})`);
+    // embeddings and no built-in dictation (issue 1265). Asked of this build
+    // only: the seed phase runs the previous release, and 0.34.0 to 0.34.2
+    // are the releases that shipped without it.
+    if (phase !== "seed") {
+      try {
+        createRequire(path.join(runDir, "server.js"))("sharp");
+      } catch (error) {
+        refuse(`sharp does not load from the run tree, so the embedding model cannot (${error instanceof Error ? error.message : String(error)})`);
+      }
     }
     // The payload the run tree was last built from (a dry run of the
     // release can carry the same version number as the last release, but
