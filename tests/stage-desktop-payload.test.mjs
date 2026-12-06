@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { ALIASES_FILE, MODULES_DIR } from "../dist/main/run-tree.js";
 import {
   addEmbeddingBindings,
+  checkEmbeddingRuntime,
   collectModuleAliases,
   pruneSqliteBuild,
   stageDesktopPayload,
@@ -252,6 +253,46 @@ test("the embedding runtime reaches every desktop package, not only Linux", asyn
       `${MODULES_DIR}/${NAPI}/win32/x64/onnxruntime_binding.node`,
     ]);
     assert.throws(() => addEmbeddingBindings(vendorDir, path.join(dir, "nowhere")), /No onnxruntime-node bindings/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A payload whose embedding runtime requires something the prune took is a
+// failed build, not a desktop that quietly searches by word (issues #163
+// and 1265: 0.34.0 to 0.34.2 shipped without sharp, which the runtime
+// requires as it loads).
+test("staging loads the embedding runtime it ships, and fails when it cannot", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "odm-stage-"));
+  const vendorDir = path.join(dir, "server");
+  const rendererDir = path.join(dir, "renderer");
+  const outDir = path.join(dir, "desktop");
+  const binding = `node_modules/onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`;
+  fakeVendor(vendorDir);
+  stage(vendorDir, {
+    "node_modules/@huggingface/transformers/package.json": JSON.stringify({ name: "@huggingface/transformers", main: "index.js" }),
+    // What the real Node build does as it loads: require sharp, whatever it will be used for.
+    "node_modules/@huggingface/transformers/index.js": 'require("sharp"); module.exports = { pipeline() {} };',
+    "node_modules/sharp/package.json": JSON.stringify({ name: "sharp", main: "index.js" }),
+    "node_modules/sharp/index.js": "module.exports = () => {};",
+    [binding]: "x",
+  });
+  stage(rendererDir, { "game/public/manifest.json": "{}" });
+  try {
+    const report = await stageDesktopPayload({ vendorDir, rendererDir, outDir });
+    assert.equal(report.runtime, "checked");
+    assert.ok(fs.existsSync(path.join(outDir, MODULES_DIR, "@huggingface", "transformers", "index.js")));
+    assert.ok(fs.existsSync(path.join(outDir, MODULES_DIR, "sharp", "index.js")), "sharp stays for the runtime to require");
+
+    const elsewhere = process.platform === "win32" ? "linux" : "win32";
+    assert.equal(checkEmbeddingRuntime(vendorDir, elsewhere, process.arch), `skipped: staged for ${elsewhere}/${process.arch} on ${process.platform}/${process.arch}`);
+    fs.rmSync(path.join(vendorDir, "node_modules", "onnxruntime-node"), { recursive: true });
+    assert.equal(checkEmbeddingRuntime(vendorDir), `skipped: onnxruntime-node has no ${process.platform}/${process.arch} binding`);
+
+    // The fault itself: the runtime asks for a package the payload lost.
+    stage(vendorDir, { [binding]: "x" });
+    fs.rmSync(path.join(vendorDir, "node_modules", "sharp"), { recursive: true });
+    await assert.rejects(stageDesktopPayload({ vendorDir, rendererDir, outDir }), /cannot load the embedding runtime[^]*sharp/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

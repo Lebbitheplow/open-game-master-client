@@ -16,12 +16,16 @@
 //  - The art the shell carries beside its game bundle is left out.
 //  - sharp keeps only its WebAssembly build: its native builds and libvips
 //    go, and so does Next's own copy (pruneSharpNatives below).
+//  - Before the module folders are renamed, the staged tree is asked to
+//    load the embedding runtime the way the server will, so a payload that
+//    cannot fails the build here (checkEmbeddingRuntime).
 //  - Build leftovers inside the rebuilt SQLite module go (object files,
 //    the SQLite sources, prebuilt downloads): only the binding and its
 //    JavaScript run.
 //  - A manifest of every file that stays (size and sha256) is written last
 //    at the top of the payload, so the app can tell a run tree that lost a
 //    file from one that is whole and rebuild it (src/main/payload-manifest.ts).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -129,6 +133,42 @@ export function pruneSharpNatives(dir) {
   return removed.sort();
 }
 
+// Asks the staged tree, before its module folders are renamed, to load the
+// embedding runtime the way the server does: a require of
+// @huggingface/transformers from the payload's root, which pulls in
+// onnxruntime-node's binding and sharp. The prune behind issues #163 and
+// 1265 would have failed here instead of in every desktop install. Only a
+// tree staged for the machine running this can be loaded on it, and
+// darwin/x64 has no onnxruntime binding to load at all (the server falls
+// back to keyword search there), so those cases are reported as skipped
+// rather than checked. Returns "checked" or "skipped: <why>"; throws when
+// the runtime does not load.
+export function checkEmbeddingRuntime(dir, platform = process.platform, arch = process.arch) {
+  const transformers = path.join(dir, "node_modules", "@huggingface", "transformers");
+  if (!fs.existsSync(transformers)) return "skipped: the payload carries no @huggingface/transformers";
+  if (platform !== process.platform || arch !== process.arch) {
+    return `skipped: staged for ${platform}/${arch} on ${process.platform}/${process.arch}`;
+  }
+  const binding = path.join(dir, "node_modules", "onnxruntime-node", "bin", "napi-v6", platform, arch);
+  if (!fs.existsSync(binding)) return `skipped: onnxruntime-node has no ${platform}/${arch} binding`;
+  const script = [
+    `const { createRequire } = require("node:module");`,
+    `createRequire(${JSON.stringify(path.join(dir, "server.js"))})("@huggingface/transformers");`,
+    `console.log("embedding runtime loads");`,
+  ].join("\n");
+  const run = spawnSync(process.execPath, ["-e", script], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { ...process.env, HF_HUB_OFFLINE: "1" },
+  });
+  if (run.status !== 0 || !String(run.stdout).includes("embedding runtime loads")) {
+    const why = String(run.stderr || run.error?.message || "").trim().split("\n").slice(0, 12).join("\n");
+    throw new Error(`The staged payload cannot load the embedding runtime (@huggingface/transformers):\n${why}`);
+  }
+  return "checked";
+}
+
 // The OS/CPU pairs the release packages (.github/workflows/release.yml).
 export const DESKTOP_TARGETS = ["linux/x64", "win32/x64", "darwin/arm64", "darwin/x64"];
 
@@ -219,6 +259,7 @@ export async function stageDesktopPayload({
     unused: pruneSharpNatives(outDir),
     foreign: pruneForeignBinaries(outDir, platform, arch),
     localAssets: dropLocalAssets(outDir, manifest),
+    runtime: checkEmbeddingRuntime(outDir, platform, arch),
     modules: renameModuleDirs(outDir, MODULES_DIR),
     aliases: Object.keys(aliases).length,
   };
@@ -236,6 +277,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`Dropped from the payload: ${report.dropped.join(", ") || "nothing"}`);
   console.log(`sharp builds left out: ${report.unused.join(", ") || "none"}`);
   console.log(`Binaries for other platforms left out: ${report.foreign.join(", ") || "none"}`);
+  console.log(`Embedding runtime: ${report.runtime}`);
   console.log(
     `Left out ${report.localAssets} art files the shell carries, ${report.sqlite} SQLite build entries; ` +
       `${report.modules} module folders renamed, ${report.aliases} aliases recorded, ${report.manifest} files in the manifest`,
