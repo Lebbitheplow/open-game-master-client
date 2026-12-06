@@ -14,7 +14,8 @@
 //  - The hashed-id alias links become a JSON list, so nothing depends on
 //    what the packager or the installer makes of a symlink.
 //  - The art the shell carries beside its game bundle is left out.
-//  - sharp and its libvips builds go (UNUSED_MODULES below).
+//  - sharp keeps only its WebAssembly build: its native builds and libvips
+//    go, and so does Next's own copy (pruneSharpNatives below).
 //  - Build leftovers inside the rebuilt SQLite module go (object files,
 //    the SQLite sources, prebuilt downloads): only the binding and its
 //    JavaScript run.
@@ -26,7 +27,6 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   dropLocalAssets,
-  pruneNamedModuleDirs,
   pruneServerPayload,
   readLocalAssetManifest,
   walk,
@@ -94,14 +94,40 @@ export function pruneSqliteBuild(dir) {
   return removed + 1;
 }
 
-// sharp reaches the payload only as Next's optional image optimizer, which
-// serves /_next/image for next/image, and no page of the server uses
-// next/image (its own picture work is @jsquash in a worker,
-// src/lib/image-variants.ts). It was 28 MB on Linux, libvips and a
-// WebAssembly build beside the native one, and 9 MB of WebAssembly on
-// Windows and the Mac. The phone's payload has always gone without it
+// sharp must load: @huggingface/transformers imports it when the module
+// loads (transformers.node.mjs, `import sharp from "sharp"`), though text
+// embeddings never use it. With sharp gone, the embedding model and the
+// built-in Whisper dictation both failed to load in every desktop app
+// (issue 1265: "Cannot find package 'sharp'"), and search fell back to
+// keywords. sharp loads its WebAssembly build (@img/sharp-wasm32, with
+// @emnapi/runtime) when no native build is there, on every desktop target,
+// so that build stays and the native ones go: 9 MB rather than 28 MB of
+// libvips and a binary only Linux x64 could load. Electron on Linux also
+// warns against sharp's native builds. Next's own copy is its image
+// optimizer for next/image, which no page uses, and goes whole. The phone's
+// payload goes without all of it, transformers included
 // (mobile/scripts/bundle-android-payload.mjs).
-export const UNUSED_MODULES = ["@img", "sharp"];
+const SHARP_KEPT = new Set(["sharp-wasm32", "colour"]);
+
+// Returns the payload-relative paths removed, sorted.
+export function pruneSharpNatives(dir) {
+  const removed = [];
+  const drop = (full) => {
+    fs.rmSync(full, { recursive: true, force: true });
+    removed.push(path.relative(dir, full).split(path.sep).join("/"));
+  };
+  const nextModules = path.join(dir, "node_modules", "next", "node_modules");
+  for (const name of ["@img", "sharp"]) {
+    if (fs.existsSync(path.join(nextModules, name))) drop(path.join(nextModules, name));
+  }
+  const img = path.join(dir, "node_modules", "@img");
+  if (fs.existsSync(img)) {
+    for (const entry of fs.readdirSync(img)) {
+      if (!SHARP_KEPT.has(entry)) drop(path.join(img, entry));
+    }
+  }
+  return removed.sort();
+}
 
 // The OS/CPU pairs the release packages (.github/workflows/release.yml).
 export const DESKTOP_TARGETS = ["linux/x64", "win32/x64", "darwin/arm64", "darwin/x64"];
@@ -190,7 +216,7 @@ export async function stageDesktopPayload({
   const report = {
     dropped: pruneServerPayload(outDir),
     sqlite: pruneSqliteBuild(outDir),
-    unused: pruneNamedModuleDirs(outDir, UNUSED_MODULES),
+    unused: pruneSharpNatives(outDir),
     foreign: pruneForeignBinaries(outDir, platform, arch),
     localAssets: dropLocalAssets(outDir, manifest),
     modules: renameModuleDirs(outDir, MODULES_DIR),
@@ -208,7 +234,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     outDir: path.join(repo, "vendor", "desktop"),
   });
   console.log(`Dropped from the payload: ${report.dropped.join(", ") || "nothing"}`);
-  console.log(`Unused packages left out: ${report.unused.join(", ") || "none"}`);
+  console.log(`sharp builds left out: ${report.unused.join(", ") || "none"}`);
   console.log(`Binaries for other platforms left out: ${report.foreign.join(", ") || "none"}`);
   console.log(
     `Left out ${report.localAssets} art files the shell carries, ${report.sqlite} SQLite build entries; ` +
