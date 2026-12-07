@@ -686,8 +686,10 @@ export interface OdmBridge {
   localHarnessStatus(refresh?: boolean): Promise<HarnessStatusResult>;
   // The saved agent paints one test map the way a table asks for one and,
   // when it comes back, becomes the device world's painter (the server's
-  // POST /api/admin/harness picture then adopt). Desktop only.
-  localHarnessPictures?(): Promise<{ ok: true; image: string; moved: number } | { ok: false; error: string }>;
+  // POST /api/admin/harness picture then adopt). Desktop only. The image is
+  // the map as a data address, fetched with the token; null when the map
+  // painted but could not be fetched to show.
+  localHarnessPictures?(): Promise<{ ok: true; image: string | null; moved: number } | { ok: false; error: string }>;
   localPlay(joinCode?: string, path?: string): Promise<ConnectResult>;
   shareStart(): Promise<Result<{ tunnel: TunnelStatus }>>;
   shareStop(): Promise<Result<{ tunnel: TunnelStatus }>>;

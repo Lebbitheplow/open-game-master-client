@@ -252,6 +252,20 @@ export async function postAdmin(origin: string, token: string, pathname: string,
   return res.json();
 }
 
+// A picture the world keeps behind its login (/generated/...), as a data
+// address a shell screen can show. Those screens are not the world's pages,
+// so the token road the game runtime gives an <img> does not reach them, and
+// an <img> cannot carry the token itself. The 1024-wide copy the server
+// writes beside each picture is asked for; a server without one sends the
+// original.
+export async function pictureDataUrl(origin: string, token: string, pathname: string): Promise<string> {
+  const res = await api(origin, `${pathname}?w=1024`, { headers: { authorization: `Bearer ${token}` } });
+  if (!res.ok) throw await errorFrom(res, "The world's server would not send the picture.");
+  const type = (res.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
+  if (!type.startsWith("image/")) throw new ApiError("The world's server sent something that is not a picture.");
+  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`;
+}
+
 // Whether a server has a table under a room code: its public join preview,
 // asked the way the invite page asks it (a miss counts against that
 // address's lockout there, as a wrong password does, so callers ask once).

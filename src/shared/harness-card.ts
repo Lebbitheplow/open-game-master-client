@@ -93,3 +93,14 @@ export function listedHarnessCards(statuses: HarnessCard[], currentId: string, a
 export function harnessReducedWarning(card: HarnessCard): string {
   return `${card.label} cannot play the full rules: it holds fewer tools than the table's full set, so it plays on a reduced tool set and rules. Open Game Master does not support or test this, and fights and other rules may not run properly. For real play, choose another program.`;
 }
+
+// Where the world's picture test saved its map, from the server's answer
+// (POST /api/admin/harness {action: "picture"}). The server sends the
+// picture it made, `{ url: "/generated/...", ... }`; the shell once took
+// that object for the address itself, and the screen showed a broken image
+// named "[object Object]". A bare address is taken too. Only a file under
+// /generated/ is fetched, so an answer can never point the token elsewhere.
+export function testPicturePath(image: unknown): string | null {
+  const url = typeof image === "string" ? image : image && typeof image === "object" ? (image as { url?: unknown }).url : null;
+  return typeof url === "string" && /^\/generated\/[A-Za-z0-9_.-]+$/.test(url) ? url : null;
+}

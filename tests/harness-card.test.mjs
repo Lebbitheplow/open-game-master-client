@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { harnessDescription, harnessNeedsFixing, harnessReduced, harnessReducedWarning, harnessStep, harnessTag, listedHarnessCards } from "../dist/shared/harness-card.js";
+import { harnessDescription, harnessNeedsFixing, harnessReduced, harnessReducedWarning, harnessStep, harnessTag, listedHarnessCards, testPicturePath } from "../dist/shared/harness-card.js";
 
 // A card as the device world's server sends it (its HarnessStatus).
 function card(overrides = {}) {
@@ -102,3 +102,20 @@ test("a program that cannot play the full rules is left off the list unless it i
   assert.match(harnessReducedWarning(agy), /^Antigravity CLI cannot play the full rules.*does not support or test this/);
 });
 
+
+// The world's picture test answers with the picture it made, an object with
+// its address; the shell once put that object straight into an <img>, and
+// the setup screen showed a broken image. Only a file under /generated/ is
+// ever fetched with the token.
+test("the picture test's map address comes out of the server's answer", () => {
+  const url = "/generated/1796675115066-harness-top_down_battle_map_seen_from_directly_above_flat_.png";
+  assert.equal(testPicturePath({ url, width: 1536, height: 1024, elapsedSeconds: 41 }), url);
+  assert.equal(testPicturePath(url), url, "a bare address is taken too");
+  assert.equal(testPicturePath({}), null);
+  assert.equal(testPicturePath(null), null);
+  assert.equal(testPicturePath({ url: 42 }), null);
+  assert.equal(testPicturePath({ url: "https://elsewhere.example/x.png" }), null);
+  assert.equal(testPicturePath({ url: "/api/admin/settings" }), null);
+  assert.equal(testPicturePath({ url: "/generated/../secrets.json" }), null);
+  assert.equal(testPicturePath({ url: "/generated/a/b.png" }), null);
+});
