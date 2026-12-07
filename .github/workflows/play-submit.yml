@@ -1,0 +1,80 @@
+# A client release promoted to stable (`gh release edit vX.Y.Z
+# --prerelease=false --latest`, docs/releases.md in the server repository)
+# sends the app bundle (.aab) its tag published to Google Play's production
+# track, so Play carries the build the GitHub release does, as the snap's
+# stable channel (snap-promote.yml) and the Microsoft Store do.
+# scripts/play-submit.mjs says what the upload does. The bundle comes from
+# the GitHub release itself: release.yml publishes a release only when the
+# signed APK started on the emulator (android-launch), so a published
+# release's bundle is one that was checked.
+#
+# "What's new" on Play is the first paragraph of the release's notes, cut to
+# Play's 500 characters.
+#
+# By hand (workflow_dispatch): the same thing for any tag, a beta too. GitHub
+# sends no release event for changes the workflow token makes, so a release
+# published straight as stable by release.yml (PUBLISH_AS_BETA unset) is
+# sent by running this by hand with its tag.
+#
+# It signs in as a Google Cloud service account that Play Console knows:
+#   1. Google Cloud console (console.cloud.google.com): a project, then
+#      APIs & Services > Library > "Google Play Android Developer API" >
+#      Enable.
+#   2. IAM & Admin > Service accounts > Create service account (no Cloud
+#      role needed), then its Keys tab > Add key > JSON. The file downloads
+#      once.
+#   3. Play Console > Users and permissions > Invite new users: the service
+#      account's email, with this app's "Release to production, exclude
+#      devices, and use Play App Signing" and "Release apps to testing
+#      tracks" permissions.
+# The whole key file is the repository secret PLAY_SERVICE_ACCOUNT_JSON.
+# The repository variable PLAY_TRACK sends to another track (internal,
+# alpha, beta) instead of production. Without the secret the run says the
+# bundle was not sent and passes.
+name: play-submit
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose app bundle goes to Google Play (vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One edit at a time: a second would be refused while the first is open.
+concurrency:
+  group: play-submit
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Fetch the app bundle and notes the release published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p play
+          gh release download "$TAG" --pattern "open-game-master-client-${TAG#v}.aab" --dir play
+          gh release view "$TAG" --json body --jq .body > play/notes.md
+          ls -l play
+      - name: Send it to Google Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+        run: node scripts/play-submit.mjs "play/open-game-master-client-${TAG#v}.aab" "${TAG#v}" play/notes.md
