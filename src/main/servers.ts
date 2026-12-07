@@ -57,6 +57,8 @@ interface RegistryFile {
   portalOff?: boolean;
   // The updater offers the nightly betas too; absent means stable only.
   betaUpdates?: true;
+  // Discord's Rich Presence turned off by choice; absent means on.
+  discordPresenceOff?: true;
   // The Steam Deck layout forced on or off in Settings; absent means auto
   // (on on a Deck and in Steam's Game Mode).
   deckLayout?: "on" | "off";
@@ -517,6 +519,17 @@ export class ServerStore {
     const registry = this.load();
     if (channel === "beta") registry.betaUpdates = true;
     else delete registry.betaUpdates;
+    this.save(registry);
+  }
+
+  discordPresence(): boolean {
+    return this.load().discordPresenceOff !== true;
+  }
+
+  setDiscordPresence(on: boolean): void {
+    const registry = this.load();
+    if (on) delete registry.discordPresenceOff;
+    else registry.discordPresenceOff = true;
     this.save(registry);
   }
 

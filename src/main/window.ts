@@ -78,6 +78,9 @@ export class ShellWindow {
   private unwatchCookies: (() => void) | null = null;
   private unguardSession: (() => void) | null = null;
   private onRevoked: ((origin: string) => void) | null = null;
+  // A world's pages fill the window (attachView), not a sign-in page.
+  private worldOpen = false;
+  private onWorld: ((open: boolean) => void) | null = null;
   // Set while a browser-based sign-in (Discord OAuth) occupies the view.
   private loginCancel: ((reason: Error) => void) | null = null;
 
@@ -86,6 +89,18 @@ export class ShellWindow {
   // access here); index.ts wires the handler where both pieces exist.
   onSessionRevoked(handler: (origin: string) => void): void {
     this.onRevoked = handler;
+  }
+
+  // Fired when a world's pages come into the window and when they leave it
+  // (Discord's Rich Presence says whether the player is at a table).
+  onWorldView(handler: (open: boolean) => void): void {
+    this.onWorld = handler;
+  }
+
+  private setWorldOpen(open: boolean): void {
+    if (open === this.worldOpen) return;
+    this.worldOpen = open;
+    this.onWorld?.(open);
   }
 
   // Steam's Game Mode draws one window over the whole screen with no frame,
@@ -324,6 +339,7 @@ export class ShellWindow {
     });
     this.view = view;
     this.currentOrigin = origin;
+    this.setWorldOpen(true);
     // A WebContentsView is white until its page paints, and again between
     // the pages it navigates: dark, like the shell page under it.
     view.setBackgroundColor(SHELL_BACKGROUND);
@@ -557,6 +573,7 @@ export class ShellWindow {
     this.unwatchCookies = null;
     this.unguardSession?.();
     this.unguardSession = null;
+    this.setWorldOpen(false);
     if (!this.win || !this.view) return;
     this.win.contentView.removeChildView(this.view);
     this.view.webContents.close();

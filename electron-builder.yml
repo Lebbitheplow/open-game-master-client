@@ -114,7 +114,10 @@ flatpak:
   # start it again from the host. --filesystem=home stays: downloads land
   # in ~/Downloads directly (src/main/index.ts), world exports default to
   # Documents, and an agent program the player installed under their home
-  # (Claude Code, Codex) only runs inside the sandbox through it.
+  # (Claude Code, Codex) only runs inside the sandbox through it. The two
+  # xdg-run entries are Discord's Rich Presence sockets, a Discord installed
+  # from the distro's packages and the Discord flatpak's
+  # (src/main/discord-ipc.ts).
   finishArgs:
     - --socket=wayland
     - --socket=x11
@@ -126,6 +129,8 @@ flatpak:
     - --share=network
     - --talk-name=org.freedesktop.Notifications
     - --talk-name=org.freedesktop.Flatpak
+    - --filesystem=xdg-run/discord-ipc-0
+    - --filesystem=xdg-run/app/com.discordapp.Discord:create
 mac:
   target: [dmg, zip]
   category: public.app-category.games
