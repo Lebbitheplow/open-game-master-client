@@ -140,6 +140,16 @@ function drawDetail(
           : "{agent} is not installed. Install it in a terminal, sign it in, then check again.",
         { agent: card.label },
       )),
+      // People with the vendor's desktop app take its copy for the program,
+      // and the card reads "not installed" with nothing to say why: the app
+      // keeps it in a folder of its own, which the server does not look in.
+      // The server's setup and Admin cards say the same (agent-install-notes.ts).
+      card.installed
+        ? null
+        : localizeShellComputed(el("p", "hint"), () => formatShellText(
+            "Have {name} in a desktop app? That copy doesn't count: Open Game Master runs the command-line program, installed with this command. It signs in with the same account.",
+            { name: card.label },
+          )),
       card.installed ? null : copyLine(card.installHint ?? ""),
       copyLine(card.signInHint ?? ""),
       shellButton("primary", "Check again", again, "refresh"),

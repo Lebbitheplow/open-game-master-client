@@ -190,6 +190,11 @@ export const SHELL_LABELS: Record<string, readonly [de: string, fr?: string, es?
   "Not available here.": ["Hier nicht verfügbar."],
   "{agent} is installed but not signed in. Sign it in once in a terminal, then check again.": ["{agent} ist installiert, aber nicht angemeldet. Melde dich einmal im Terminal an und prüfe es dann erneut."],
   "{agent} is not installed. Install it in a terminal, sign it in, then check again.": ["{agent} ist nicht installiert. Installiere es im Terminal, melde dich an und prüfe es dann erneut."],
+  "Have {name} in a desktop app? That copy doesn't count: Open Game Master runs the command-line program, installed with this command. It signs in with the same account.": [
+    "Du hast {name} in einer Desktop-App? Diese Kopie zählt nicht: Open Game Master führt das Kommandozeilenprogramm aus, das du mit diesem Befehl installierst. Es meldet sich mit demselben Konto an.",
+    "Tu as {name} dans une application de bureau ? Cette copie ne compte pas : Open Game Master lance le programme en ligne de commande, installé avec cette commande. Il se connecte avec le même compte.",
+    "¿Tienes {name} en una aplicación de escritorio? Esa copia no cuenta: Open Game Master ejecuta el programa de línea de comandos, que se instala con este comando. Inicia sesión con la misma cuenta.",
+  ],
 };
 
 export function appLanguage(choice: AppLanguageChoice, tag: string): AppLanguage {
