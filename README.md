@@ -4,12 +4,12 @@
 
 <br>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-d4ab3a?labelColor=151229&style=flat-square)](package.json)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-d4ab3a?labelColor=151229&style=flat-square)](https://github.com/Lebbitheplow/open-game-master-client/releases/latest)
-[![Hosts its own world](https://img.shields.io/badge/server-built%20in-d4ab3a?labelColor=151229&style=flat-square)](#a-world-on-your-device)
-[![Latest release](https://img.shields.io/github/v/release/Lebbitheplow/open-game-master-client?color=d4ab3a&labelColor=151229&style=flat-square)](https://github.com/Lebbitheplow/open-game-master-client/releases/latest)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-e0703a?labelColor=151229&style=flat-square)](#building-from-source)
-[![Main codebase](https://img.shields.io/badge/main%20codebase-open--game--master-d4ab3a?labelColor=151229&style=flat-square&logo=github)](https://github.com/Lebbitheplow/open-game-master)
+[![License: MIT](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/license.svg)](package.json)
+[![Platforms](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/client-platforms.svg)](https://github.com/Lebbitheplow/open-game-master-client/releases/latest)
+[![Hosts its own world](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/client-server.svg)](#a-world-on-your-device)
+[![Latest release](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/client-release.svg)](https://github.com/Lebbitheplow/open-game-master-client/releases/latest)
+[![PRs welcome](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/prs.svg)](#building-from-source)
+[![Main codebase](https://raw.githubusercontent.com/Lebbitheplow/open-game-master/badges/client-codebase.svg)](https://github.com/Lebbitheplow/open-game-master)
 
 </div>
 
