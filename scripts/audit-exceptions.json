@@ -8,6 +8,12 @@
       "expires": "2026-12-15"
     },
     {
+      "advisory": "GHSA-343g-5v7x-x325",
+      "package": "tar",
+      "reason": "One of the two node-tar advisories published 2026-12-07 (quadratic linkpath handling during an async extract), fixed only in tar 8.0.0, the new major none of the tools here accepts yet. Every tar in the desktop and mobile lockfiles is a development dependency of the build tools (electron-builder's app-builder-lib and node-gyp on the desktop, @capacitor/cli on the phone), which unpack only what they fetch from their own publishers on the release machine (Electron's headers, electron-builder's checksummed toolsets, Capacitor's templates); no app ships tar and no player's archive reaches it. The server is not affected: its only tar is mediasoup's, already on 8.",
+      "expires": "2026-12-15"
+    },
+    {
       "advisory": "GHSA-3wwj-8j6r-q339",
       "package": "tar",
       "reason": "One of the node-tar advisories published 2026-12-01 and 2026-12-02, every one fixed only in tar 8.0.0, a new major that none of the tools here accepts yet. Every tar in the desktop and mobile lockfiles is a development dependency of the build tools (electron-builder's app-builder-lib and node-gyp on the desktop, @capacitor/cli on the phone), which unpack only what they fetch from their own publishers on the release machine (Electron's headers, electron-builder's checksummed toolsets, Capacitor's templates); no app ships tar and no player's archive reaches it. The server repository accepts the same advisories until the same date.",
@@ -17,6 +23,12 @@
       "advisory": "GHSA-4pf9-5fpx-xmr6",
       "package": "tar",
       "reason": "One of the node-tar advisories published 2026-12-01 and 2026-12-02, every one fixed only in tar 8.0.0, a new major that none of the tools here accepts yet. Every tar in the desktop and mobile lockfiles is a development dependency of the build tools (electron-builder's app-builder-lib and node-gyp on the desktop, @capacitor/cli on the phone), which unpack only what they fetch from their own publishers on the release machine (Electron's headers, electron-builder's checksummed toolsets, Capacitor's templates); no app ships tar and no player's archive reaches it. The server repository accepts the same advisories until the same date.",
+      "expires": "2026-12-15"
+    },
+    {
+      "advisory": "GHSA-5qxq-cgm8-6j7r",
+      "package": "tar",
+      "reason": "One of the two node-tar advisories published 2026-12-07 (quadratic linkpath handling during an async extract), fixed only in tar 8.0.0, the new major none of the tools here accepts yet. Every tar in the desktop and mobile lockfiles is a development dependency of the build tools (electron-builder's app-builder-lib and node-gyp on the desktop, @capacitor/cli on the phone), which unpack only what they fetch from their own publishers on the release machine (Electron's headers, electron-builder's checksummed toolsets, Capacitor's templates); no app ships tar and no player's archive reaches it. The server is not affected: its only tar is mediasoup's, already on 8.",
       "expires": "2026-12-15"
     },
     {
