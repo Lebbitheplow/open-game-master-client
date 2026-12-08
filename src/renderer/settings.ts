@@ -144,6 +144,9 @@ function deckSection(): HTMLElement | null {
 // Stable or beta updates (src/main/updater.ts). Asked for on each paint, like
 // portal mode; until the answer lands the switch shows stable.
 let betaUpdates: boolean | null = null;
+// Discord's Rich Presence (src/main/discord-presence.ts); on until the
+// answer lands, as it is by default.
+let discordPresence: boolean | null = null;
 
 function appSection(): HTMLElement {
   const version = state.appInfo?.version ? `Version ${state.appInfo.version}` : "";
@@ -182,6 +185,25 @@ function appSection(): HTMLElement {
         ),
       );
     }
+  }
+  const askPresence = window.odm.discordPresence;
+  const setPresence = window.odm.setDiscordPresence;
+  if (askPresence && setPresence) {
+    if (discordPresence === null) {
+      void askPresence().then((on) => {
+        discordPresence = on;
+        if (state.screenName === "settings") renderSettings();
+      });
+    }
+    body.append(
+      row(
+        "Show what you're playing in Discord",
+        switchButton(discordPresence ?? true, (next) => {
+          discordPresence = next;
+          void setPresence(next);
+        }),
+      ),
+    );
   }
   return card;
 }

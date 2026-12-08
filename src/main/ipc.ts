@@ -52,6 +52,8 @@ import { landingPath, safeInnerPath } from "../shared/open-path";
 import { appIconPath } from "./app-icon";
 import { createDesktopHomeFeed, fetchCoverImage } from "./home-feed";
 import { createDesktopOfferNotices } from "./offer-notices";
+import { connectDiscord, discordSocketPaths } from "./discord-ipc";
+import { DISCORD_APPLICATION_ID, DiscordPresence } from "./discord-presence";
 import { createLocalAssetReader } from "./local-asset-read";
 import type { LocalAiManager } from "./local-ai/manager";
 import { unwireImageAi, wireImageAi, wireTextAi } from "./local-ai/wiring";
@@ -287,8 +289,37 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   shellIpc.handle("native-board:send", (event, id, packet) => nativeBoard.send(nativeOwner(event), id, packet));
   shellIpc.handle("native-board:layout", (event, id, layout) => nativeBoard.layout(nativeOwner(event), id, layout));
   shellIpc.handle("native-board:close", (event, id) => nativeBoard.close(nativeOwner(event), id));
+  // Discord's Rich Presence (src/main/discord-presence.ts), on unless the
+  // player turned it off in Settings. A table is open when a world's pages
+  // fill the window or the shell draws a game screen itself.
+  const presence = new DiscordPresence({
+    startedAt: Date.now(),
+    connect: () =>
+      connectDiscord(DISCORD_APPLICATION_ID, discordSocketPaths(process.platform, process.env), {
+        pid: process.pid,
+        log: (line) => console.warn(`[discord] ${line}`),
+      }),
+  });
+  let worldView = false;
+  let nativeTable = false;
+  const tableChanged = (): void => presence.setAtTable(worldView || nativeTable);
+  win.onWorldView((open) => {
+    worldView = open;
+    tableChanged();
+  });
+  presence.setEnabled(store.discordPresence());
+  shellIpc.handle("prefs:discord-presence", () => store.discordPresence());
+  shellIpc.handle("prefs:set-discord-presence", (_event, on: unknown) => {
+    const next = on !== false;
+    store.setDiscordPresence(next);
+    presence.setEnabled(next);
+  });
   shellIpc.on("game:mounted", (event, hostId: unknown) => {
     mountedHosts.set(event.sender.id, str(hostId, 64));
+    if (win.isMainSender(event.sender)) {
+      nativeTable = str(hostId, 64) !== "";
+      tableChanged();
+    }
     if (win.isMainSender(event.sender) && hostId !== LOCAL_SERVER_ID) void nativeBoard.dispose().catch(() => {});
   });
   // An offer only this player may answer (src/main/offer-notices.ts). Only

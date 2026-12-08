@@ -634,6 +634,10 @@ export interface OdmBridge {
   // Google Play.
   updateChannel?(): Promise<UpdateChannel>;
   setUpdateChannel?(channel: UpdateChannel): Promise<void>;
+  // Discord's Rich Presence: the Discord app on this computer shows the
+  // game and whether the player is at a table. Desktop only.
+  discordPresence?(): Promise<boolean>;
+  setDiscordPresence?(on: boolean): Promise<void>;
   // How the desktop keeps saved sign-ins: absent on the phone, whose
   // secrets sit in the Android Keystore.
   credentialStorage?(): Promise<{ protection: "keyring" | "obscured" | "none"; keepSignIns: boolean }>;
