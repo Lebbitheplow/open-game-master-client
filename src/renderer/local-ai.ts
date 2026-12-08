@@ -729,14 +729,20 @@ export function renderAgentPictures(agent: string): void {
       show("narrow", intro("The test map did not come back", "Nothing was switched on. Tables keep their placeholders."), retry);
       return;
     }
-    const img = el("img", "agent-test-picture");
-    img.src = result.image;
-    img.alt = "The test map";
     const cont = button("primary", "Continue", () => void enterLocalWorld(), "play");
     cont.classList.add("block");
+    // A map that painted but could not be fetched to show still counts:
+    // the world paints with the agent already, so only the words change.
+    const painted = result.image ? "It painted this" : "It painted a test map";
+    let img: HTMLImageElement | null = null;
+    if (result.image) {
+      img = el("img", "agent-test-picture");
+      img.src = result.image;
+      img.alt = "The test map";
+    }
     show(
       "narrow",
-      intro(`${agent} paints your tables`, result.moved ? `It painted this, and ${result.moved} campaign${result.moved === 1 ? "" : "s"} that could not paint now use it too.` : "It painted this. New campaigns paint with it from now on."),
+      intro(`${agent} paints your tables`, result.moved ? `${painted}, and ${result.moved} campaign${result.moved === 1 ? "" : "s"} that could not paint now use it too.` : `${painted}. New campaigns paint with it from now on.`),
       formCard(img, cont),
     );
   }

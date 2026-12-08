@@ -46,6 +46,7 @@ import {
   type FieldRect,
 } from "../shared/deck";
 import { speechStatusFrom } from "../shared/speech";
+import { testPicturePath } from "../shared/harness-card";
 import { narrationSample, readNarration, saveNarration, soundLibrary, type WorldAdmin } from "../shared/world-media";
 import { coverRequestUrl, tableLookupOrigins, type HostInput } from "../shared/home-feed-logic";
 import { landingPath, safeInnerPath } from "../shared/open-path";
@@ -65,6 +66,7 @@ import {
   getAdminSettings,
   getHarnessStatus,
   patchAdminSettings,
+  pictureDataUrl,
   postAdmin,
   probeServer,
   recoverOwner,
@@ -1119,12 +1121,18 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       const token = store.token(LOCAL_SERVER_ID);
       if (!token || !local.origin) return fail(new Error("Set up the local account first."));
       const picture = (await postAdmin(local.origin, token, "/api/admin/harness", { action: "picture" }, 300_000)) as {
-        image?: string;
+        image?: unknown;
         error?: string;
       };
       if (!picture?.image) return fail(new Error(picture?.error || "No picture came back."));
       const adopted = (await postAdmin(local.origin, token, "/api/admin/harness", { action: "adopt" })) as { moved?: unknown[] };
-      return { ok: true, image: picture.image, moved: Array.isArray(adopted?.moved) ? adopted.moved.length : 0 };
+      // The map is behind the world's login, so it is fetched here with the
+      // token. It is only shown: the world already paints by now, so a map
+      // that will not come back leaves the screen without it rather than
+      // saying the step failed.
+      const path = testPicturePath(picture.image);
+      const image = path ? await pictureDataUrl(local.origin, token, path).catch(() => null) : null;
+      return { ok: true, image, moved: Array.isArray(adopted?.moved) ? adopted.moved.length : 0 };
     } catch (err) {
       return fail(err);
     }
