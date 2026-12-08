@@ -14,7 +14,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function setupShutdown({ argv = [] } = {}) {
+async function setupShutdown({ argv = [], profile = "" } = {}) {
   const share = deferred();
   const ai = deferred();
   const local = deferred();
@@ -30,7 +30,9 @@ async function setupShutdown({ argv = [] } = {}) {
     startup.push("lock");
     return true;
   };
-  app.setPath = () => {};
+  const paths = {};
+  app.setPath = (name, value) => void (paths[name] = value);
+  app.commandLine = { getSwitchValue: (name) => (name === "user-data-dir" ? profile : "") };
   app.getPath = () => "C:\\unused-odm-test";
   app.getAppPath = () => "C:\\unused-odm-test";
   app.getVersion = () => "0.17.4";
@@ -90,7 +92,7 @@ async function setupShutdown({ argv = [] } = {}) {
   });
   await new Promise(setImmediate);
   return {
-    app, share, ai, local, timers, startup,
+    app, share, ai, local, timers, startup, paths,
     get shareStops() { return shareStops; },
     get aiStops() { return aiStops; },
     get localStops() { return localStops; },
@@ -105,6 +107,17 @@ async function setupShutdown({ argv = [] } = {}) {
 test("the app keeps its keychain name and sets it before anything reads it", async () => {
   const state = await setupShutdown();
   assert.deepEqual(state.startup.slice(0, 2), ["name:open-dungeon-master-client", "lock"]);
+});
+
+// The profile is one folder however the app was started, so accounts and the
+// device world are always found; a copy started with --user-data-dir keeps
+// the folder it was given, which is how the release's two-player check runs
+// a second app beside the first (scripts/smoke-room-code.mjs).
+test("the profile is the app's own folder unless one is given on the command line", async () => {
+  const plain = await setupShutdown();
+  assert.equal(plain.paths.userData, path.join("C:\\unused-odm-test", "open-dungeon-master-client"));
+  const given = await setupShutdown({ profile: path.resolve("second-player") });
+  assert.equal(given.paths.userData, path.resolve("second-player"));
 });
 
 // The helper started to open what 0.22.0 sealed takes that release's name

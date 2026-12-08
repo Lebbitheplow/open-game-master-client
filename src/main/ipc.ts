@@ -80,7 +80,7 @@ import { commitWorldImport, discardWorldTransfer, exportFileName, runWorldJob } 
 import { LOCAL_SERVER_ID, type ServerStore, type StoredServer } from "./servers";
 import { prepareRemoteConnection } from "./remote-preparation";
 import { dropTables, ownedTableCodes, publishTables, resolveTable } from "./table-registry";
-import { createPublicUrlSync } from "./public-url-sync";
+import { createPublicUrlSync, shareAsAnnounced } from "./public-url-sync";
 import { portalEligible } from "../shared/portal-logic";
 import { relocateWorld } from "../shared/relocate";
 import {
@@ -660,7 +660,16 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   // Sharing the local world on the internet: reachable from the home
   // screen's hero and from the game's own lobby (the invite dialog starts
   // it, since inviting people is the moment it matters).
+  // True from the ask until the table registry has heard the codes
+  // (shareAsAnnounced): the game page reads "starting" until then.
+  let announcing = false;
+  const announced = (): void => {
+    if (!announcing) return;
+    announcing = false;
+    if (localPageShowing()) win.sendToGame("odm:share-status", shellShareStatus());
+  };
   const startSharing = async (): Promise<Result<{ tunnel: TunnelStatus }>> => {
+    announcing = true;
     try {
       await local.start();
       const port = Number(new URL(local.origin).port);
@@ -669,6 +678,7 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
         return fail(new Error(status.error || "Sharing failed."));
       }
       await syncPublicUrl();
+      announced();
       // Older local worlds predate mesh voice; sharing is the moment it
       // matters, so heal the setting here too.
       await ensureLocalVoice();
@@ -681,6 +691,8 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       return { ok: true, tunnel: status };
     } catch (err) {
       return fail(err);
+    } finally {
+      announced();
     }
   };
 
@@ -726,7 +738,7 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   };
   const shellShareStatus = (): ShellShareStatus => ({
     supported: true,
-    ...tunnel.status(),
+    ...shareAsAnnounced(tunnel.status(), announcing),
     lanUrl: local.lanOrigin,
     refusedCodes,
   });

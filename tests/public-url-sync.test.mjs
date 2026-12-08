@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPublicUrlSync } from "../dist/main/public-url-sync.js";
+import { createPublicUrlSync, shareAsAnnounced } from "../dist/main/public-url-sync.js";
 
 test("Stop waits for an in-flight publish and leaves the registry and settings offline", async () => {
   let state = "running";
@@ -42,4 +42,15 @@ test("Stop waits for an in-flight publish and leaves the registry and settings o
   assert.equal(registryUrl, "");
   assert.deepEqual(publishedCodes, []);
   assert.equal(publicUrl, "http://192.168.1.3:3005");
+});
+
+test("the game page reads a share as starting until its room codes are registered", () => {
+  const running = { state: "running", url: "https://play-abc.opengamemaster.com", mode: "named", error: "" };
+  assert.deepEqual(shareAsAnnounced(running, true), { state: "starting", url: "", mode: "", error: "" });
+  assert.equal(shareAsAnnounced(running, false), running);
+  // Only a tunnel that is up is held back: a failure is told at once.
+  const failed = { state: "error", url: "", mode: "", error: "The share tunnel closed unexpectedly." };
+  assert.equal(shareAsAnnounced(failed, true), failed);
+  const stopped = { state: "stopped", url: "", mode: "", error: "" };
+  assert.equal(shareAsAnnounced(stopped, true), stopped);
 });

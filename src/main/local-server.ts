@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BROKER_BUILD_KEY } from "../shared/build-key";
 import { lanOrigin, readInterfaces } from "../shared/lan";
 import type { LocalStatus, RepairResult, VerifyReport } from "../shared/types";
-import { linkModuleAliases, materializeRunTree } from "./run-tree";
+import { linkModuleAliases, materializeRunTree, runsFromStorePackage } from "./run-tree";
 import { openLog } from "./log-files";
 import { verifyRunTree } from "./payload-manifest";
 import { PayloadStore } from "./payload-store";
@@ -197,10 +197,12 @@ export class LocalServer {
   // run tree's final place and checked before every start: a junction made
   // while the tree was still local-server.new (0.17.3 to 0.17.5 on Windows)
   // points nowhere once the tree is renamed, and is replaced here (run-tree.ts
-  // says more). A tree already in place that needed none is the common case.
+  // says more). In the Microsoft Store package they are copies, never links.
+  // A tree already in place that needed none is the common case.
   private linkAliases(): void {
-    const made = linkModuleAliases(this.runDir);
-    if (made) console.log(`[local-server] linked ${made} module alias${made === 1 ? "" : "es"} in ${this.runDir}`);
+    const copy = runsFromStorePackage();
+    const made = linkModuleAliases(this.runDir, { copy });
+    if (made) console.log(`[local-server] ${copy ? "copied" : "placed"} ${made} module alias${made === 1 ? "" : "es"} in ${this.runDir}`);
   }
 
   // The run tree checked against the bundled payload's manifest

@@ -5,7 +5,8 @@
 # bundle, and the signed Android APK. The in-app updater reads latest.yml
 # (NSIS) and latest-linux.yml (AppImage) straight from the release assets.
 # The Windows job also packs the Microsoft Store package, which stays a
-# workflow artifact (microsoft-store-package) for upload to Partner Center.
+# workflow artifact (microsoft-store-package); store-submit.yml sends it to
+# Partner Center once the release is promoted to stable.
 # The snap job builds the Snap Store package and uploads a tag's to the
 # snap's beta channel; snap-promote.yml moves it to stable on promotion.
 #
@@ -45,8 +46,10 @@
 # Before the draft goes live: the Windows installer is installed over the
 # previous release on a clean runner and its world must come back whole
 # (windows-install), the Microsoft Store package is installed and must open
-# a table as the package (store-install), and the signed Android APK must
-# start on an emulator (android-launch). Every file a tag publishes gets a build provenance
+# a table as the package, asked of its server and clicked through in its own
+# window, and a friend must join by room code both ways round with the
+# installed program as the second player (store-install), and the signed
+# Android APK must start on an emulator (android-launch). Every file a tag publishes gets a build provenance
 # attestation, which `gh attestation verify <file> --repo
 # Lebbitheplow/open-game-master-client` checks; the downloads are not
 # code signed, so this is how a player can tell one came from this build.
@@ -258,10 +261,10 @@ jobs:
           path: release/*.exe
           retention-days: 3
       # The Microsoft Store package, packed from the same unpacked app the
-      # installer holds (electron-builder.yml appx). It is kept with the run
-      # for upload to Partner Center and never published to the release:
-      # it is unsigned until the Store signs it, and Windows refuses an
-      # unsigned package anywhere else.
+      # installer holds (electron-builder.yml appx). It is kept with the run,
+      # where store-submit.yml fetches it for Partner Center, and never
+      # published to the release: it is unsigned until the Store signs it,
+      # and Windows refuses an unsigned package anywhere else.
       - name: Build the Microsoft Store package
         if: runner.os == 'Windows'
         run: npx electron-builder --win appx --prepackaged release/win-unpacked --publish never
@@ -695,11 +698,19 @@ jobs:
   # runner as the Store installs it (signed here as its publisher, which the
   # Store does on upload) and run as the package: a clean install's world
   # under the AppData the package's container redirects, its first table
-  # opened, and the app itself opened from its Start menu entry. The Store's
-  # reviewers are otherwise the first to run this package: 0.34.2 came back
-  # with "Could not load the campaign", every module alias dead inside the
-  # container (src/main/run-tree.ts), which the installer's check above
-  # cannot see. scripts/smoke-installed.mjs store says what is checked.
+  # opened, then the app itself clicked through a first evening to a new
+  # table's lobby, as the Store's reviewers do, and opened from its Start
+  # menu entry. The reviewers are otherwise the first to run this package:
+  # 0.34.2 came back with "Could not load the campaign", every module alias
+  # dead inside the container (src/main/run-tree.ts), and 0.35.0 came back
+  # with it again after passing this check as it then was, which asked the
+  # world's server for a table and never opened one in the window. The
+  # resubmitted 0.35.0 opened its table and came back with "the Room Code
+  # does not function as expected": the lobby showed a code while its world
+  # was offline. So a friend now joins by room code here, in two real
+  # windows: the package hosts and the installed program (this run's NSIS
+  # build) types the code, then the program hosts and the package joins.
+  # scripts/smoke-installed.mjs store says what is checked.
   store-install:
     needs: desktop
     runs-on: windows-latest
@@ -712,6 +723,10 @@ jobs:
         with:
           name: microsoft-store-package
           path: store
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-installer
+          path: installer
       - name: Sign the package as its publisher and install it
         shell: powershell
         run: |
@@ -726,8 +741,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "signtool exited with $LASTEXITCODE" }
           Add-AppxPackage -Path $package
           Get-AppxPackage | Where-Object { $_.InstallLocation -like '*OpenGameMaster*' } | Format-List Name, Version, InstallLocation, PackageFamilyName
-      - name: The package's world starts in its own AppData, opens a table, and the app opens
-        run: node scripts/smoke-installed.mjs store
+      - name: Install the program beside it, the second player
+        run: node scripts/smoke-installed.mjs install installer/*Setup*.exe "$RUNNER_TEMP/odm-second" "Open Game Master.exe"
+      - name: The package's world starts in its own AppData, a first table opens in its window, a friend joins by room code both ways, and the app opens
+        run: node scripts/smoke-installed.mjs store "$RUNNER_TEMP/odm-second/Open Game Master.exe"
+      - name: Keep what the windows showed when a check failed
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-install-evidence
+          path: ${{ runner.temp }}/odm-store-evidence
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The signed, minified x86_64 APK this run built, installed on an
   # emulator and started: what debug builds and unit tests never run.

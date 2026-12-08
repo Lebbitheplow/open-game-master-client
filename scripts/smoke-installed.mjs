@@ -18,11 +18,15 @@
 //               every module alias reaches its package (server issue 280).
 //       start:  starts a world in an empty folder: a clean install.
 //               It then makes a table and opens it (openTable below).
-//   node scripts/smoke-installed.mjs store
+//   node scripts/smoke-installed.mjs store <second app binary>
 //       The start phase again, run as the installed Microsoft Store package:
 //       inside its container, from its install folder, with the world under
-//       the AppData the container redirects, and then the app itself
-//       opened from the Start menu's entry (storeWorld below).
+//       the AppData the container redirects; then the app itself, clicked
+//       through a first evening to the new table's lobby
+//       (smoke-first-table.mjs); then a friend joining by room code, both
+//       ways round with the installed program beside it as the second
+//       player (smoke-room-code.mjs); and the app opened from the Start
+//       menu's entry (storeWorld below).
 //   node scripts/smoke-installed.mjs launch <app binary>
 //       Opens the app itself and checks it is still up 25 seconds later.
 //   node scripts/smoke-installed.mjs entries
@@ -127,25 +131,33 @@ async function launch(binary) {
   console.log("the app started and stayed up");
 }
 
-// Every alias the run tree lists must reach its package: a link left
-// pointing into local-server.new, or at nothing, fails here.
+// Every alias the run tree lists must hold its package: a link left
+// pointing into local-server.new, or at nothing, fails here. In the
+// Microsoft Store package an alias is a copy of its package, never a link
+// (src/main/run-tree.ts), and a link there fails too.
 function checkAliases(runDir) {
   const file = path.join(runDir, "odm-module-aliases.json");
   if (!fs.existsSync(file)) return 0;
   const aliases = JSON.parse(fs.readFileSync(file, "utf8"));
+  const store = /[\\/]WindowsApps[\\/]/i.test(process.execPath);
   let checked = 0;
   for (const [alias, real] of Object.entries(aliases)) {
     const link = path.join(runDir, "node_modules", alias);
     const target = path.join(runDir, "node_modules", real);
     if (!fs.existsSync(target)) continue;
-    let reached = "";
-    try {
-      reached = fs.realpathSync.native(link);
-    } catch (error) {
-      refuse(`module alias ${alias} reaches nothing (${error.message})`);
+    const manifest = (dir) => fs.readFileSync(path.join(dir, "package.json"), "utf8");
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      if (store) refuse(`module alias ${alias} is a link in the Store package, where it must be a copy`);
+      let reached = "";
+      try {
+        reached = fs.realpathSync.native(link);
+      } catch (error) {
+        refuse(`module alias ${alias} reaches nothing (${error.message})`);
+      }
+      if (reached !== fs.realpathSync.native(target)) refuse(`module alias ${alias} reaches ${reached}, not ${target}`);
     }
-    if (reached !== fs.realpathSync.native(target)) refuse(`module alias ${alias} reaches ${reached}, not ${target}`);
-    if (!fs.existsSync(path.join(link, "package.json"))) refuse(`module alias ${alias} has no package.json through the link`);
+    if (!fs.existsSync(path.join(link, "package.json"))) refuse(`module alias ${alias} has no package.json`);
+    if (manifest(link) !== manifest(target)) refuse(`module alias ${alias} is not ${real}`);
     checked += 1;
   }
   return checked;
@@ -240,7 +252,15 @@ async function inside(phase, work) {
     // release can carry the same version number as the last release, but
     // never the same build).
     const builtAt = String(JSON.parse(fs.readFileSync(path.join(runDir, "odm-payload.json"), "utf8")).builtAt ?? "");
-    console.log(`app ${appVersion}, server ${providers.version ?? "?"}, world ${instanceId}, ${aliases} module aliases reach their packages`);
+    // The database module is one of the aliases, and a server that cannot
+    // load it says one line and carries on with the engine that cannot
+    // encrypt: the world looks well until the next alias is asked for (the
+    // Store's "Could not load the campaign"). Asked of this build only, like
+    // sharp above.
+    if (phase !== "seed" && /SQLite engine cannot encrypt/.test(logTail(local.logFile, 200))) {
+      refuse("the world's database module did not load: its server fell back to the engine that cannot encrypt");
+    }
+    console.log(`app ${appVersion}, server ${providers.version ?? "?"}, world ${instanceId}, ${aliases} module aliases hold their packages`);
 
     if (phase === "seed") {
       // The folder installed world packs go in; a fresh tree may not have it yet.
@@ -283,6 +303,34 @@ function powershell(command) {
   return result.stdout.trim();
 }
 
+// Runs a batch script inside the installed package: a process started any
+// other way is outside its container and sees the plain disk. The command
+// gives back no output and no exit code, so the script writes its own.
+function runInPackage(family, application, script, lines) {
+  fs.writeFileSync(script, ["@echo off", ...lines, ""].join("\r\n"));
+  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+}
+
+// Every symbolic link and junction under `root`, by path.
+function linksUnder(root) {
+  const found = [];
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) found.push(full);
+      else if (entry.isDirectory()) walk(full);
+    }
+  };
+  walk(root);
+  return found;
+}
+
 // A clean install's world, started and its first table opened by the
 // installed Store package itself. What the package changes is where the
 // world lives: Windows runs it in a container that redirects everything
@@ -296,7 +344,9 @@ function powershell(command) {
 // runner's temp folder, which the container leaves alone (the redirection
 // goes before the echo: "echo 0> file" would redirect handle 0 and write
 // nothing).
-async function storeWorld() {
+async function storeWorld(second) {
+  if (!second || !fs.existsSync(second)) fail("usage: store <second app binary> (the installed program, the second player of the room code check)");
+  second = path.resolve(second);
   const { identity, application } = storeNames();
   const found = powershell(`$p = Get-AppxPackage -Name '${identity}'; if ($p) { $p.PackageFamilyName + '|' + $p.InstallLocation }`);
   if (!found) fail(`the Store package ${identity} is not installed`);
@@ -308,12 +358,8 @@ async function storeWorld() {
   const redirected = path.join(process.env.LOCALAPPDATA ?? "", "Packages", family, "LocalCache", "Roaming", name);
   const temp = process.env.RUNNER_TEMP || process.env.TEMP || fail("no temp folder");
   const [script, output, done] = ["cmd", "log", "exit"].map((ext) => path.join(temp, `${name}.${ext}`));
-  fs.writeFileSync(
-    script,
-    ["@echo off", "set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`, ""].join("\r\n"),
-  );
   console.log(`running the start phase as ${family}, from ${location}`);
-  powershell(`Invoke-CommandInDesktopPackage -PackageFamilyName '${family}' -AppId '${application}' -Command 'cmd.exe' -Args '/c "${script}"' -PreventBreakaway`);
+  runInPackage(family, application, script, ["set ELECTRON_RUN_AS_NODE=1", `"${binary}" "${self}" --inside start "${work}" > "${output}" 2>&1`, `> "${done}" echo %ERRORLEVEL%`]);
   const finished = () => fs.existsSync(done) && fs.readFileSync(done, "utf8").trim() !== "";
   for (let waited = 0; !finished(); waited += 1000) {
     if (waited > 10 * 60_000) {
@@ -329,6 +375,88 @@ async function storeWorld() {
     fail(`the world is not under ${redirected}: the phase did not run inside the package's container`);
   }
   console.log(`the world ran from the package's own AppData (${redirected})`);
+
+  // The app itself, on a profile that has never played, clicked through the
+  // steps the Store's reviewers take to a new table's lobby
+  // (smoke-first-table.mjs). The start phase above asks the world's server
+  // for a table and was answered one in 0.35.0, which the reviewers then
+  // could not open: only the window runs the path a player's clicks take.
+  // It is started inside the package with a DevTools port, and its own words
+  // and the world server's log are printed whichever way it goes.
+  const port = 9300 + (process.pid % 500);
+  const evidence = path.join(temp, "odm-store-evidence");
+  const profile = path.join(path.dirname(redirected), "open-dungeon-master-client");
+  const appProcesses = `Get-Process | Where-Object { $_.Path -like '${location}\\*' }`;
+  const check = (script, ...rest) =>
+    spawnSync(process.execPath, [path.join(path.dirname(self), script), ...rest.map(String), evidence], { stdio: "inherit", timeout: 25 * 60_000 });
+  const tail = (file, lines = 40) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/).slice(-lines).join("\n") : "(none)");
+  let starts = 0;
+  // The Store app, started inside its package; its output goes to a file.
+  const startPackaged = () => {
+    starts += 1;
+    const [appScript, appOutput] = ["app.cmd", "app.log"].map((ext) => path.join(temp, `${name}-${starts}-${ext}`));
+    runInPackage(family, application, appScript, ["set ELECTRON_ENABLE_LOGGING=1", `"${binary}" --remote-debugging-port=${port} > "${appOutput}" 2>&1`]);
+    return appOutput;
+  };
+  // Its tunnel helper runs from the package's AppData, not its install
+  // folder, and would outlive it.
+  const stopPackaged = () =>
+    powershell(`@(${appProcesses}) + @(Get-Process cloudflared -ErrorAction SilentlyContinue) | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0`);
+  // The installed program beside it, each time on a profile of its own.
+  const outside = [];
+  const startOutside = (who, debugPort) => {
+    const dir = path.join(temp, `${name}-${who}`);
+    const output = fs.openSync(path.join(temp, `${name}-${who}.log`), "a");
+    const child = spawn(second, [`--user-data-dir=${dir}`, `--remote-debugging-port=${debugPort}`], { stdio: ["ignore", output, output] });
+    outside.push(child);
+    return dir;
+  };
+  const stopOutside = () => {
+    for (const child of outside.splice(0)) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  };
+
+  let appOutput = startPackaged();
+  const clicked = check("smoke-first-table.mjs", port);
+  console.log(`--- the app's own output\n${tail(appOutput)}`);
+  console.log(`--- the world server's log (${profile})\n${logTail(path.join(profile, "local-server.log"), 80)}`);
+  if (clicked.status !== 0) {
+    stopPackaged();
+    fail(`a first table did not open in the Store app's window (${clicked.status ?? clicked.error?.message})`);
+  }
+
+  // A friend joins that table by its room code: the Store app, still at its
+  // lobby, shares its world from the Room code card, and the installed
+  // program is the second player who types the code (smoke-room-code.mjs).
+  // 0.35.0 came back from the Store's reviewers with "the Room Code does
+  // not function as expected": no check had ever shared a world from the
+  // window or typed a code into a second app.
+  startOutside("guest", port + 1);
+  const hosted = check("smoke-room-code.mjs", port, port + 1);
+  console.log(`--- the Store app's tunnel log\n${tail(path.join(profile, "tunnel.log"))}`);
+  stopOutside();
+  stopPackaged();
+  if (hosted.status !== 0) fail(`a friend could not join the Store app's table by its room code (${hosted.status ?? hosted.error?.message})`);
+
+  // And the other way round, which is the reviewers' second machine: the
+  // installed program hosts a first table of its own, and the Store app,
+  // opened again, is the friend who types its code.
+  await sleep(3000);
+  appOutput = startPackaged();
+  const hostProfile = startOutside("host", port + 2);
+  const seated = check("smoke-first-table.mjs", port + 2);
+  const joined = seated.status === 0 ? check("smoke-room-code.mjs", port + 2, port) : seated;
+  console.log(`--- the Store app's own output\n${tail(appOutput)}`);
+  console.log(`--- the hosting program's tunnel log\n${tail(path.join(hostProfile, "tunnel.log"))}`);
+  stopOutside();
+  stopPackaged();
+  if (joined.status !== 0) fail(`the Store app could not join a friend's table by its room code (${joined.status ?? joined.error?.message})`);
+
+  // Nothing the app left in the package's AppData may be a link: twice a
+  // junction there is what kept a campaign from opening (src/main/run-tree.ts).
+  const links = linksUnder(profile);
+  if (links.length) fail(`the Store app left ${links.length} link${links.length === 1 ? "" : "s"} in its AppData, where none may be: ${links.slice(0, 8).join(", ")}`);
+  console.log(`the Store app's AppData holds no link (${profile})`);
+  await sleep(3000);
 
   // And the app itself, opened the way the Start menu opens it.
   powershell(`Start-Process 'shell:AppsFolder\\${family}!${application}'`);
@@ -350,7 +478,7 @@ else if (mode === "exe") {
   console.log(program);
 }
 else if (mode === "world") world(args[0], args[1], args[2]);
-else if (mode === "store") await storeWorld();
+else if (mode === "store") await storeWorld(args[0]);
 else if (mode === "launch") await launch(args[0]);
 else if (mode === "entries") checkEntries();
 else fail("usage: install | exe | world | store | launch | entries (see the top of this file)");
