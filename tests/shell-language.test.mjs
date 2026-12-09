@@ -5,14 +5,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
-  APP_LANGUAGES, SHELL_LABELS, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
+  APP_LANGUAGES, SHELL_LABELS, SHELL_ZH, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
 } from "../src/renderer/shell-language.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const catalogDir = path.join(findServerDir(repo), "src", "lib", "i18n");
 
 test("the shell offers every interface language and automatic mode", () => {
-  assert.deepEqual(APP_LANGUAGES.map(([value]) => value), ["auto", "en", "fr", "es", "de"]);
+  assert.deepEqual(APP_LANGUAGES.map(([value]) => value), ["auto", "en", "fr", "es", "de", "zh"]);
+  assert.equal(isAppLanguageChoice("zh"), true);
   assert.equal(isAppLanguageChoice("de"), true);
   assert.equal(isAppLanguageChoice("it"), false);
 });
@@ -32,6 +33,7 @@ test("automatic follows the currently resolved locale, with English fallback", (
   assert.equal(appLanguage("auto", "es-MX"), "es");
   assert.equal(appLanguage("auto", "fr-CA"), "fr");
   assert.equal(appLanguage("auto", "pt-BR"), "en");
+  assert.equal(appLanguage("auto", "zh-CN"), "zh");
   assert.equal(appLanguage("en", "de"), "en");
 });
 
@@ -42,6 +44,9 @@ test("shell navigation and first-run AI choices use the selected language", () =
   assert.equal(shellText("No AI", "fr"), "Sans IA");
   assert.equal(shellText("Campaign-specific title", "de"), "Campaign-specific title");
   assert.equal(shellText("constructor", "fr"), "constructor");
+  assert.equal(shellText("Settings", "zh"), "设置");
+  assert.equal(shellText("Campaign-specific title", "zh"), "Campaign-specific title");
+  assert.equal(shellText("constructor", "zh"), "constructor");
 });
 
 // The shell's few words and the game's catalogs are read side by side: the
@@ -102,4 +107,22 @@ test("every shell line is in the one table, whole or German so far", () => {
   }
   assert.equal(shellText("{agent} was not found on this machine.", "de"), shellText("{agent} was not found on this computer.", "de"));
   assert.equal(shellText("Your world on this computer", "de"), "Deine Welt auf diesem Computer");
+});
+
+// Simplified Chinese has its own table (SHELL_ZH): every
+// shell line has its Chinese, each keeps the English line's placeholders, and
+// a word the server's zh.json also carries reads the same in both.
+test("the shell's Chinese covers every line and reads as the server's catalog", () => {
+  for (const key of Object.keys(SHELL_LABELS)) assert.ok(Object.hasOwn(SHELL_ZH, key), key);
+  for (const [key, said] of Object.entries(SHELL_ZH)) {
+    assert.deepEqual([...said.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), key);
+    assert.doesNotMatch(said, /您/, key);
+  }
+  const file = path.join(catalogDir, "zh.json");
+  if (!fs.existsSync(file)) return;
+  const { messages } = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const [key, said] of Object.entries(SHELL_ZH)) {
+    if (Object.hasOwn(messages, key)) assert.equal(said, messages[key], `zh "${key}"`);
+  }
+  assert.equal(formatShellText("{size} GB of graphics memory", { size: 16.9 }, "zh"), "16.9 GB 显存");
 });
