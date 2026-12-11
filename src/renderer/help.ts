@@ -2,8 +2,9 @@
 // in one scrollable screen, with the guided tour a tap away. Reachable
 // from the topbar on every screen and from Settings.
 import { backLink, closeOverlay, intro, show, showOverlay } from "./chrome.js";
-import { button, chip, el, icon } from "./dom.js";
+import { button, chip, el, icon, shellElement } from "./dom.js";
 import type { IconName } from "./dom.js";
+import { formatShellText, shellText } from "./shell-language.js";
 import { isGameShowing } from "./game-screen.js";
 import { renderHome } from "./home.js";
 import { renderSettings } from "./settings.js";
@@ -17,25 +18,25 @@ export const GUIDE_URL = "https://opengamemaster.com/guide/";
 function section(iconName: IconName, title: string, ...paragraphs: string[]): HTMLElement {
   const card = el("section", "panel ornate grain guide-section");
   const head = el("div", "guide-head");
-  head.append(chip(iconName), el("h3", "", title));
+  head.append(chip(iconName), shellElement("h3", "", title));
   card.append(head);
-  for (const text of paragraphs) card.append(el("p", "", text));
+  for (const text of paragraphs) card.append(shellElement("p", "", text));
   return card;
 }
 
 export function renderHelp(): void {
   const overlaid = isGameShowing();
   if (!overlaid) state.screenName = "help";
-  const device = isAndroid ? "phone" : "computer";
+  const device = shellText(isAndroid ? "phone" : "computer");
   const wayBack = isAndroid
-    ? "On Android, the back gesture at a page's root closes that world too."
-    : "On desktop, Ctrl+M brings you back from anywhere, and a controller's B button backs out of anything.";
+    ? shellText("On Android, the back gesture at a page's root closes that world too.")
+    : shellText("On desktop, Ctrl+M brings you back from anywhere, and a controller's B button backs out of anything.");
   const scan = window.odm.scanInvite
-    ? " Scan a QR code with the camera: a friend's invite, or the address code a server shows in its corner."
-    : " An invite's QR code carries the same link; on a phone the app scans it.";
+    ? " " + shellText("Scan a QR code with the camera: a friend's invite, or the address code a server shows in its corner.")
+    : " " + shellText("An invite's QR code carries the same link; on a phone the app scans it.");
   const localAi = isAndroid
     ? ""
-    : ` On a desktop with at least ${LOCAL_AI_MINIMUM_GB} GB of graphics memory, Story AI can also install a local model so nothing leaves your machine.`;
+    : " " + formatShellText("On a desktop with at least {part1} GB of graphics memory, Story AI can also install a local model so nothing leaves your machine.", { part1: LOCAL_AI_MINIMUM_GB });
 
   const actions = el("div", "guide-actions");
   actions.append(
@@ -52,7 +53,7 @@ export function renderHelp(): void {
   online.href = GUIDE_URL;
   online.target = "_blank";
   online.rel = "noopener noreferrer";
-  online.append(icon("book"), document.createTextNode("Full guide online"));
+  online.append(icon("book"), shellElement("span", "", "Full guide online"));
   actions.append(online);
 
   const present = overlaid
@@ -66,20 +67,20 @@ export function renderHelp(): void {
       "menu",
       "Getting around",
       `The home screen is a title screen: the table you were last at fills it, the menu runs down the left, and your tables sit as save slots on the right, where an owner can delete one. The medallion in the corner opens the menu with your hosts and every door: adding a server, invites, Story AI, Settings and this guide. Tap the wordmark on any screen to return home.`,
-      `Inside a world the host's own pages fill the window, as they do in a browser. Open the account menu there and choose App home to come back here, App settings for the audio and dice controls, or App guide for this page; App settings and the guide open over the table, and closing them returns to the same game without dropping a call. ${wayBack}`,
+      formatShellText("Inside a world the host's own pages fill the window, as they do in a browser. Open the account menu there and choose App home to come back here, App settings for the audio and dice controls, or App guide for this page; App settings and the guide open over the table, and closing them returns to the same game without dropping a call. {part1}", { part1: wayBack }),
     ),
     section(
       "server",
       "Servers and invites",
       `Add a server by its address. Each server keeps its own accounts, so you sign in (or create an account) there; the app remembers the session and opens the server with one tap from then on.`,
-      `An invite from a friend is a link, or the room code their table shows. Type the code into Add a server and the app finds that table wherever its host is and takes you straight in, even though the host's address changes every time they share. The code itself never changes; it only works while the host has sharing open.${scan}`,
+      formatShellText("An invite from a friend is a link, or the room code their table shows. Type the code into Add a server and the app finds that table wherever its host is and takes you straight in, even though the host's address changes every time they share. The code itself never changes; it only works while the host has sharing open.{part1}", { part1: scan }),
       `To leave a server behind, use the small buttons beside it in the menu: forget it on this device, or delete your account there for good.`,
       `When you enter a host, the app draws the screens itself and only game data travels to that server, so the controls are the same everywhere and a shared world costs less traffic. Hosts running an older server open their own pages instead. Settings has the switch.`,
     ),
     section(
       isAndroid ? "globe" : "monitor",
-      `Your world on this ${device}`,
-      `The app can host a world itself: no server needed. It wakes when you open one of its tables from the home screen, and sleeps when you close the app. Your campaigns, characters and pictures stay on this ${device}.`,
+      formatShellText("Your world on this {part1}", { part1: device }),
+      formatShellText("The app can host a world itself: no server needed. It wakes when you open one of its tables from the home screen, and sleeps when you close the app. Your campaigns, characters and pictures stay on this {part1}.", { part1: device }),
       isAndroid
         ? `Your world answers on this phone alone until you share it. Share on this Wi-Fi and friends in the same room join at the address shown, with no internet at all; anyone on that network can reach the sign-in page while it is on. Share online and the app opens a public address so friends anywhere can join while the app runs. Copy the address, send it through your phone's share sheet, or show its QR code for a camera to scan.`
         : `Share on this Wi-Fi and friends in the same room join at the address shown, with no internet at all: type it into a browser or the app, or scan its QR code. The address is plain http on your own network, so anyone on that network can reach the sign-in page while it is on. Share online and the app opens a public address so friends anywhere can join while the app runs.`,
@@ -87,7 +88,7 @@ export function renderHelp(): void {
     section(
       "sparkles",
       "Story AI",
-      `Story AI is what the world on this ${device} plays with: it opens on what is set now (who tells the story, what paints, what reads it aloud), then offers the choices. No AI at all, your own OpenAI API key (which can paint and read aloud too), or${isAndroid ? "" : " an agent you already pay for (Claude Code, Codex, opencode, Grok Build, Pi or the Antigravity CLI; Codex and Grok Build can paint as well, after one test map), or"} a model on this ${device}.${localAi}`,
+      formatShellText("Story AI is what the world on this {part1} plays with: it opens on what is set now (who tells the story, what paints, what reads it aloud), then offers the choices. No AI at all, your own OpenAI API key (which can paint and read aloud too), or{part2} a model on this {part3}.{part4}", { part1: device, part2: isAndroid ? "" : " " + shellText("an agent you already pay for (Claude Code, Codex, opencode, Grok Build, Pi or the Antigravity CLI; Codex and Grok Build can paint as well, after one test map), or"), part3: device, part4: localAi }),
       `Story AI sets up the services. Who runs a particular table (the AI, you, or a friend) is chosen when that campaign is made, and a table can always have a person in the Game Master's seat. To play with an AI Game Master on someone else's server, connect to a server that has AI enabled; its admin sets that up.`,
     ),
     section(
@@ -115,7 +116,7 @@ export function renderHelp(): void {
     section(
       "gear",
       "Settings",
-      `The app's Settings covers this ${device} and the world it hosts. Your account, avatar and password live on each server, under its own Settings page.${isAndroid ? "" : " The language the Game Master's memory reads follows your world's language, picked in your world under Admin > Settings > Language."}`,
+      formatShellText("The app's Settings covers this {part1} and the world it hosts. Your account, avatar and password live on each server, under its own Settings page.{part2}", { part1: device, part2: isAndroid ? "" : " " + shellText("The language the Game Master's memory reads follows your world's language, picked in your world under Admin > Settings > Language.") }),
       `Troubleshooting, at the foot of Settings, checks and repairs the app's own server files, clears cached files and copies a summary for a bug report. None of that touches anything you made.`,
     ),
   );
