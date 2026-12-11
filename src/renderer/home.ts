@@ -1,4 +1,4 @@
-import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, shellText } from "./shell-language.js";
 // The home is a title screen, the same composition the server's home
 // wears ("ODM World Concepts", round 3a, and src/app/home/Dashboard.tsx
 // there): the table you were last at fills the screen behind a Continue,
@@ -28,6 +28,7 @@ import {
   statusLabel,
   titleEyebrow,
   agoLabel,
+  relativeTime,
 } from "../shared/home-view-logic.js";
 import type { CampaignRow, ContinuePick, HostGroup } from "../shared/home-view-logic.js";
 import type { HomeCampaign, HomeFeed, HomeHost, ServerSummary } from "../shared/types";
@@ -41,6 +42,8 @@ import { connectServer, openTyped, renderAdd, scanInvite, signInTo } from "./ser
 import { submitJoin } from "./submit-join.js";
 import { DEVICE, hideOffline, isAndroid, preferredHost, refresh, refreshFeed, setHideOffline, setPreferredHost, state } from "./state.js";
 import { STARTING_ROUTES } from "../shared/starting-routes.js";
+
+const translate = (key: string, values: Readonly<Record<string, string | number>> = {}) => formatShellText(key, values);
 
 const EMPTY_FEED: HomeFeed = { hosts: [], refreshedAt: "" };
 
@@ -88,7 +91,7 @@ function hostOf(origin: string): string {
 }
 
 function hostName(host: HomeHost): string {
-  if (host.kind === "local") return DEVICE;
+  if (host.kind === "local") return shellText(DEVICE);
   return host.name || hostOf(host.origin);
 }
 
@@ -314,8 +317,8 @@ function ghostButton(label: string, onClick: (btn: HTMLButtonElement) => void, l
 // Where the table lives: the host's name with its live dot.
 function sourceLine(host: HomeHost): HTMLElement {
   const line = el("span", "tt-source");
-  line.append(icon(hostIcon(host)), document.createTextNode(hostName(host)), statusDot(host.status));
-  line.title = host.kind === "local" ? "Hosted on this device" : host.origin;
+  line.append(icon(hostIcon(host)), localizeShellComputed(el("span"), () => hostName(host)), statusDot(host.status));
+  line.title = host.kind === "local" ? shellText("Hosted on this device") : host.origin;
   return line;
 }
 
@@ -347,12 +350,12 @@ function continueBlock(pick: ContinuePick): HTMLElement {
   const block = el("div", "tt-title-block");
   block.dataset.tour = "hero";
   block.append(reveal(eyebrow(titleEyebrow(campaign)), 140), reveal(goldTitle(campaign.title), 220));
-  const line = chapterLine(campaign);
-  if (line) block.append(reveal(chapter(line), 420));
+  const line = shellText(chapterLine(campaign, translate));
+  if (line) block.append(reveal(localizeShellComputed(chapter(line), () => shellText(chapterLine(campaign, translate))), 420));
   const party = el("div", "tt-party");
   const faces = partyFaces(host, campaign);
   if (faces) party.append(faces);
-  party.append(el("span", "tt-seat-line", seatLine(campaign)), sourceLine(host));
+  party.append(localizeShellComputed(el("span", "tt-seat-line"), () => seatLine(campaign, translate)), sourceLine(host));
   block.append(reveal(party, 520));
   const actions = el("div", "tt-actions");
   actions.append(enterButton(enterLabel(campaign), (btn) => openCampaign(host, campaign.id, btn)));
@@ -497,7 +500,7 @@ interface MenuItem {
 function hostLine(primary: HomeHost, feed: HomeFeed): HTMLElement {
   const line = el("p", "tt-menu-host");
   line.dataset.tour = "home-host";
-  line.append(icon(hostIcon(primary)), el("span", "tt-menu-host-text", `Opens on ${hostName(primary)}`));
+  line.append(icon(hostIcon(primary)), localizeShellComputed(el("span", "tt-menu-host-text"), () => translate("Opens on {host}", { host: hostName(primary) })));
   const next = nextCreationHost(feed, primary);
   if (next) {
     const change = el("button", "tt-menu-host-change", "Change");
@@ -601,16 +604,16 @@ function statusLine(): HTMLElement {
 function recapPanel(pick: ContinuePick): HTMLElement {
   const { campaign } = pick;
   const panel = el("aside", "tt-recap tt-panel");
-  panel.setAttribute("aria-label", "When last we left");
-  panel.append(...brackets(), el("span", "tt-panel-eyebrow", "When last we left"));
+  localizeShellLabel(panel, "When last we left");
+  panel.append(...brackets(), shellElement("span", "tt-panel-eyebrow", "When last we left"));
   const { text, quiet } = recapText(campaign);
   const body = el("p", quiet ? "tt-recap-text tt-recap-quiet" : "tt-recap-text");
-  if (quiet) body.textContent = text;
+  if (quiet) localizeShellText(body, text);
   else body.append(el("span", "tt-dropcap", text.charAt(0)), document.createTextNode(text.slice(1)));
   panel.append(body);
   // When it was, and when the table meets next (server issue 586).
-  const bits = [agoLabel(campaign.glance?.recapAt ?? campaign.updatedAt), nextSessionLine(campaign)].filter(Boolean);
-  if (bits.length) panel.append(el("span", "tt-mono", bits.join(" · ")));
+  const timing = () => [agoLabel(campaign.glance?.recapAt ?? campaign.updatedAt, undefined, translate), nextSessionLine(campaign, undefined, translate)].filter(Boolean).join(" · ");
+  if (timing()) panel.append(localizeShellComputed(el("span", "tt-mono"), timing));
   return reveal(panel, 720);
 }
 
@@ -688,31 +691,30 @@ function slot(group: HostGroup, row: CampaignRow): HTMLElement {
   door.type = "button";
   if (host.stale) door.classList.add("tt-slot-stale");
   const art = slotArt(host, campaign);
-  const status = el("span", `tt-slot-badge tt-slot-badge-${campaign.status}`, statusLabel(campaign));
+  const status = shellElement("span", `tt-slot-badge tt-slot-badge-${campaign.status}`, statusLabel(campaign));
   art.append(status);
   door.append(art, el("span", "tt-slot-title", campaign.title));
   if (row.action === "blocked") {
     door.classList.add("tt-slot-blocked");
     door.disabled = true;
-    door.append(el("span", "tt-slot-line", row.reason));
+    door.append(shellElement("span", "tt-slot-line", row.reason));
   } else {
-    door.append(el("span", "tt-slot-line", slotLine(campaign)));
+    door.append(localizeShellComputed(el("span", "tt-slot-line"), () => slotLine(campaign, undefined, translate)));
     door.addEventListener("click", () => {
       if (row.action === "signIn") void signInTo(host.origin, host.username);
       else openCampaign(host, campaign.id, door);
     });
   }
-  const meta = slotMeta(campaign);
-  door.append(el("span", "tt-slot-meta", meta || hostName(host)));
-  door.title = `${campaign.title} on ${hostName(host)}`;
+  door.append(localizeShellComputed(el("span", "tt-slot-meta"), () => slotMeta(campaign, translate) || hostName(host)));
+  door.title = translate("{title} on {host}", { title: campaign.title, host: hostName(host) });
   cell.append(door);
   // Beside the door, not inside it: a button cannot hold a button.
   const actions = el("span", "tt-slot-actions");
   if (canDuplicateFromHome(host, campaign, localWakes())) {
-    actions.append(iconButton("copy", "Duplicate this campaign", (btn) => void duplicateFromSlot(host, campaign, btn), "tt-slot-action tt-slot-copy"));
+    actions.append(localizeShellLabel(iconButton("copy", "Duplicate this campaign", (btn) => void duplicateFromSlot(host, campaign, btn), "tt-slot-action tt-slot-copy"), "Duplicate this campaign"));
   }
   if (canDeleteFromHome(host, campaign, localWakes())) {
-    actions.append(iconButton("trash", "Delete this campaign", (btn) => void deleteFromSlot(host, campaign, btn), "tt-slot-action tt-slot-delete"));
+    actions.append(localizeShellLabel(iconButton("trash", "Delete this campaign", (btn) => void deleteFromSlot(host, campaign, btn), "tt-slot-action tt-slot-delete"), "Delete this campaign"));
   }
   if (actions.childElementCount) cell.append(actions);
   return cell;
@@ -726,7 +728,7 @@ function forgeSlot(host: HomeHost): HTMLElement {
   const plus = el("span", "tt-slot-new-plus");
   plus.setAttribute("aria-hidden", "true");
   plus.append(icon("plus"));
-  btn.append(plus, el("span", "tt-slot-title", "Forge a new world"));
+  btn.append(plus, shellElement("span", "tt-slot-title", "Forge a new world"));
   btn.addEventListener("click", () => openHost(host, "/?new=1", btn));
   cell.append(btn);
   return cell;
@@ -738,11 +740,11 @@ function slotGroup(group: HostGroup, primary: HomeHost | null): HTMLElement | nu
   if (rows.length === 0 && !forge) return null;
   const wrap = el("div", `tt-slot-group ${host.status}`);
   const head = el("div", "tt-slot-host");
-  head.append(icon(hostIcon(host)), el("span", "tt-slot-host-name", group.label));
+  head.append(icon(hostIcon(host)), localizeShellComputed(el("span", "tt-slot-host-name"), () => host.kind === "local" ? shellText(DEVICE) : group.label));
   const status = el("span", `tt-slot-host-status ${host.status}`);
-  status.append(statusDot(host.status), document.createTextNode(group.statusLabel));
+  status.append(statusDot(host.status), shellElement("span", "", group.statusLabel));
   head.append(status);
-  if (group.lastSeen) head.append(el("span", "tt-slot-host-seen", group.lastSeen));
+  if (group.lastSeen) head.append(localizeShellComputed(el("span", "tt-slot-host-seen"), () => translate("last seen {time}", { time: relativeTime(host.lastSeenAt, Date.now(), translate) })));
   if (host.status === "needsLogin") {
     head.append(ghostButton("Sign in", () => void signInTo(host.origin, host.username), "logIn"));
   }
@@ -788,7 +790,7 @@ function slots(feed: HomeFeed, primary: HomeHost | null): HTMLElement {
   const section = el("section", "tt-slots");
   section.setAttribute("aria-label", "Your tables");
   const head = el("div", "tt-slots-head");
-  const groups = buildGroups(feed, { hideOffline: hideOffline(), deviceName: DEVICE, now: Date.now() });
+  const groups = buildGroups(feed, { hideOffline: hideOffline(), deviceName: shellText(DEVICE), now: Date.now(), text: translate });
   const count = groups.reduce((total, group) => total + group.rows.length, 0);
   head.append(shellElement("h2", "tt-slots-eyebrow", count === 1 ? "Your table" : "Your tables"));
   const controls = el("div", "tt-slots-controls");
@@ -831,23 +833,23 @@ function deviceBlock(localIsHero: boolean): HTMLElement | null {
   const local = state.local;
   if (local.state === "unavailable" || local.firstRun) return null;
   const panel = el("section", "tt-device tt-panel");
-  panel.setAttribute("aria-label", DEVICE);
+  panel.setAttribute("aria-label", shellText(DEVICE));
   panel.append(...brackets());
   const head = el("div", "tt-device-head");
   const text = el("div", "tt-device-text");
   text.append(shellElement("h2", "tt-below-eyebrow", `Your world on this ${isAndroid ? "device" : "computer"}`));
-  text.append(el("p", "tt-device-name", local.username ? `Playing as ${local.username}` : DEVICE));
+  text.append(localizeShellComputed(el("p", "tt-device-name"), () => local.username ? translate("Playing as {name}", { name: local.username }) : shellText(DEVICE)));
   const detail =
     local.state === "running"
       ? local.serverVersion
-        ? `Your world is awake, server ${local.serverVersion}.`
+        ? translate("Your world is awake · server {version}", { version: local.serverVersion })
         : "Your world is awake."
       : local.state === "starting"
         ? "Waking your world..."
         : local.state === "error"
           ? local.error || "The offline world could not start."
           : "Asleep until you open one of its tables. Friends can join once it is awake and shared.";
-  text.append(el("p", "tt-below-lede", detail));
+  text.append(shellElement("p", "tt-below-lede", detail));
   head.append(text);
   const actions = el("div", "tt-device-actions");
   if (local.state !== "starting") {
@@ -953,7 +955,7 @@ export function renderHome(): void {
   if (banner) first.append(banner);
 
   const stage = el("section", "tt-stage");
-  stage.setAttribute("aria-label", "Title screen");
+  localizeShellLabel(stage, "Title screen");
   const left = el("div", "tt-stage-left");
   left.append(titleBlock(pick, feed), menu(primary, feed, join.focus), statusLine());
   const right = el("div", "tt-stage-right");

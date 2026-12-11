@@ -14,14 +14,14 @@ import {
   updateControls,
 } from "./chrome.js";
 import { HostClient } from "./api/host.js";
-import { button, chip, copyText, el, icon, input, spinner } from "./dom.js";
+import { shellButton as button, chip, copyText, el, icon, input, shellElement, spinner } from "./dom.js";
 import type { IconName } from "./dom.js";
 import { isGameShowing, mountAppearance, mountDeviceSettings } from "./game-screen.js";
 import { offlineToggle, renderHome } from "./home.js";
 import { GUIDE_URL, renderHelp } from "./help.js";
 import { openLocal, shareRow } from "./local.js";
 import { renderLocalAi } from "./local-ai.js";
-import { localizeShellText } from "./shell-language.js";
+import { formatShellText, localizeShellLabel, localizeShellText } from "./shell-language.js";
 import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
 import { PAD_LEGEND, deckStatusLine, type DeckChoice } from "../shared/deck.js";
 import { describePreview, formatBytes, type WorldPreview } from "../shared/world-transfer.js";
@@ -39,8 +39,8 @@ export function section(iconName: IconName, title: string, detail: string): {
   const head = el("div", "settings-head");
   head.append(chip(iconName));
   const text = el("div", "grow");
-  text.append(el("h3", "", title));
-  if (detail) text.append(el("p", "detail", detail));
+  text.append(shellElement("h3", "", title));
+  if (detail) text.append(shellElement("p", "detail", detail));
   head.append(text);
   const body = el("div", "settings-body");
   card.append(head, body);
@@ -49,7 +49,7 @@ export function section(iconName: IconName, title: string, detail: string): {
 
 export function row(label: string, control: HTMLElement): HTMLElement {
   const line = el("div", "settings-row");
-  line.append(el("span", "grow", label), control);
+  line.append(shellElement("span", "grow", label), control);
   return line;
 }
 
@@ -74,7 +74,7 @@ function appearanceSection(): HTMLElement {
       else unmount = release;
     })
     .catch(() => {
-      host.replaceChildren(el("p", "hint", "The theme choices did not load."));
+      host.replaceChildren(shellElement("p", "hint", "The theme choices did not load."));
     });
   return card;
 }
@@ -101,7 +101,7 @@ function audioSection(): HTMLElement {
       else unmount = release;
     })
     .catch(() => {
-      host.replaceChildren(el("p", "hint", "The audio and dice controls did not load."));
+      host.replaceChildren(shellElement("p", "hint", "The audio and dice controls did not load."));
     });
   return card;
 }
@@ -113,10 +113,10 @@ function deckSection(): HTMLElement | null {
   const deck = state.appInfo?.deck;
   const setChoice = window.odm.setDeckChoice;
   if (isAndroid || !deck || !setChoice) return null;
-  const { card, body } = section("gamepad", "Steam Deck and controllers", deckStatusLine(deck));
+  const { card, body } = section("gamepad", "Steam Deck and controllers", deckStatusLine(deck, (key, vars = {}) => formatShellText(key, vars)));
   const choices = el("div", "deck-choice");
   choices.setAttribute("role", "radiogroup");
-  choices.setAttribute("aria-label", "Steam Deck layout");
+  localizeShellLabel(choices, "Steam Deck layout");
   const options: readonly [DeckChoice, string][] = [
     ["auto", "Auto"],
     ["on", "On"],
@@ -136,8 +136,8 @@ function deckSection(): HTMLElement | null {
   }
   body.append(row("Deck layout. Auto turns it on on a Steam Deck and in Steam's Game Mode", choices), ...steamRows());
   const legend = el("dl", "pad-legend");
-  for (const entry of PAD_LEGEND) legend.append(el("dt", "", entry.control), el("dd", "", entry.does));
-  body.append(el("span", "settings-label", "Controller buttons"), legend);
+  for (const entry of PAD_LEGEND) legend.append(el("dt", "", entry.control), shellElement("dd", "", entry.does));
+  body.append(shellElement("span", "settings-label", "Controller buttons"), legend);
   return card;
 }
 
@@ -263,7 +263,7 @@ function deviceSection(): HTMLElement | null {
   share.append(
     local.state === "running"
       ? shareRow()
-      : el("p", "hint", "Your world is asleep. Open one of its tables to share it."),
+      : shellElement("p", "hint", "Your world is asleep. Open one of its tables to share it."),
   );
   body.append(share);
   return card;
@@ -762,7 +762,8 @@ function legalSection(): HTMLElement {
     ["Privacy policy", "https://opengamemaster.com/privacy/"],
     ["Terms of service", "https://opengamemaster.com/terms/"],
   ] as const) {
-    const link = el("a", "settings-link", label);
+    const link = el("a", "settings-link");
+    link.append(shellElement("span", "", label));
     link.href = href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -810,9 +811,9 @@ export function renderSettings(): void {
     ];
     const shown = groups.filter((group) => group.cards.some(Boolean));
     const contents = el("nav", "settings-contents");
-    contents.setAttribute("aria-label", "Settings sections");
+    localizeShellLabel(contents, "Settings sections");
     for (const group of shown) {
-      const jump = el("button", "settings-jump", group.label);
+      const jump = shellElement("button", "settings-jump", group.label);
       jump.type = "button";
       jump.addEventListener("click", () => {
         const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -826,7 +827,7 @@ export function renderSettings(): void {
       ...shown.flatMap((group) => {
         const head = el("div", "settings-group");
         head.id = group.id;
-        head.append(el("h2", "settings-group-title", group.label));
+        head.append(shellElement("h2", "settings-group-title", group.label));
         return [head, ...group.cards];
       }),
     ];
