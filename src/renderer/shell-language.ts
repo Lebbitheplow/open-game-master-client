@@ -375,6 +375,7 @@ export const SHELL_ZH: Readonly<Record<string, string>> = {
   "New campaign here": "在本机新建战役",
   "Asleep until you open one of its tables. Friends can join once it is awake and shared.": "打开战役后，本机世界会启动。开启共享后，朋友即可加入。",
   "Your world is awake.": "本机世界已启动。",
+  "Your world is awake, server {version}.": "你的世界已苏醒 · 服务器 {version}",
   "Waking your world...": "正在启动本机世界…",
   "Duplicate this campaign": "复制此战役",
   "Delete this campaign": "删除此战役",
@@ -645,12 +646,19 @@ export function localizeShellText<T extends HTMLElement>(node: T, key: string): 
   return node;
 }
 
-export function localizeShellLabel<T extends HTMLElement>(node: T, key: string): T {
+// `tooltip` false names a region or a group for screen readers only, as its
+// aria-label did before it was localized: a title there would hang a tooltip
+// over everything inside it (the whole title screen). The choice is kept on
+// the node so a language switch keeps it.
+export function localizeShellLabel<T extends HTMLElement>(node: T, key: string, tooltip = true): T {
+  if (!tooltip) node.dataset.shellLabelQuiet = "";
   if (hasShellText(key)) {
     node.dataset.shellLabel = key;
     const label = shellText(key);
     node.setAttribute("aria-label", label);
-    node.title = label;
+    if (node.dataset.shellLabelQuiet === undefined) node.title = label;
+  } else if (!tooltip) {
+    node.setAttribute("aria-label", key);
   }
   return node;
 }

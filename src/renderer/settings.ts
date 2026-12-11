@@ -116,7 +116,7 @@ function deckSection(): HTMLElement | null {
   const { card, body } = section("gamepad", "Steam Deck and controllers", deckStatusLine(deck, (key, vars = {}) => formatShellText(key, vars)));
   const choices = el("div", "deck-choice");
   choices.setAttribute("role", "radiogroup");
-  localizeShellLabel(choices, "Steam Deck layout");
+  localizeShellLabel(choices, "Steam Deck layout", false);
   const options: readonly [DeckChoice, string][] = [
     ["auto", "Auto"],
     ["on", "On"],
@@ -811,7 +811,7 @@ export function renderSettings(): void {
     ];
     const shown = groups.filter((group) => group.cards.some(Boolean));
     const contents = el("nav", "settings-contents");
-    localizeShellLabel(contents, "Settings sections");
+    localizeShellLabel(contents, "Settings sections", false);
     for (const group of shown) {
       const jump = shellElement("button", "settings-jump", group.label);
       jump.type = "button";

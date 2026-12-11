@@ -604,7 +604,7 @@ function statusLine(): HTMLElement {
 function recapPanel(pick: ContinuePick): HTMLElement {
   const { campaign } = pick;
   const panel = el("aside", "tt-recap tt-panel");
-  localizeShellLabel(panel, "When last we left");
+  localizeShellLabel(panel, "When last we left", false);
   panel.append(...brackets(), shellElement("span", "tt-panel-eyebrow", "When last we left"));
   const { text, quiet } = recapText(campaign);
   const body = el("p", quiet ? "tt-recap-text tt-recap-quiet" : "tt-recap-text");
@@ -842,7 +842,7 @@ function deviceBlock(localIsHero: boolean): HTMLElement | null {
   const detail =
     local.state === "running"
       ? local.serverVersion
-        ? translate("Your world is awake · server {version}", { version: local.serverVersion })
+        ? translate("Your world is awake, server {version}.", { version: local.serverVersion })
         : "Your world is awake."
       : local.state === "starting"
         ? "Waking your world..."
@@ -955,7 +955,7 @@ export function renderHome(): void {
   if (banner) first.append(banner);
 
   const stage = el("section", "tt-stage");
-  localizeShellLabel(stage, "Title screen");
+  localizeShellLabel(stage, "Title screen", false);
   const left = el("div", "tt-stage-left");
   left.append(titleBlock(pick, feed), menu(primary, feed, join.focus), statusLine());
   const right = el("div", "tt-stage-right");

@@ -309,7 +309,7 @@ export function worldMediaSection(setup = false): HTMLElement | null {
   narrationLine.setAttribute("aria-live", "polite");
   const group = el("div", "choices memory-choices");
   group.setAttribute("role", "radiogroup");
-  localizeShellLabel(group, "What reads the story aloud");
+  localizeShellLabel(group, "What reads the story aloud", false);
   const help = isAndroid ? null : kokoroHelp();
   const elsewhere = kokoroElsewhere();
   const openai = voiceChoice("key", "OpenAI's voices", () => {
