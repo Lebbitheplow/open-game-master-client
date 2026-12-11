@@ -104,7 +104,10 @@ export function withDeckChoice(info: DeckInfo, choice: DeckChoice): DeckInfo {
 }
 
 // One line for Settings about what the app found.
-export function deckStatusLine(info: DeckInfo): string {
+export function deckStatusLine(
+  info: DeckInfo,
+  text = (key: string, vars: Readonly<Record<string, string>> = {}) => key.replace("{flag}", vars.flag ?? "{flag}"),
+): string {
   const where = info.device
     ? info.gameMode
       ? "This is a Steam Deck in Game Mode."
@@ -112,8 +115,8 @@ export function deckStatusLine(info: DeckInfo): string {
     : info.gameMode
       ? "Steam's Game Mode is running this app."
       : "This is not a Steam Deck.";
-  const forced = info.forced ? ` A launch option (--${info.forced === "on" ? "" : "no-"}steam-deck) decides for this run.` : "";
-  return `${where} The Deck layout is ${info.active ? "on" : "off"}.${forced}`;
+  const forced = info.forced ? text(" A launch option ({flag}) decides for this run.", { flag: `--${info.forced === "on" ? "" : "no-"}steam-deck` }) : "";
+  return `${text(where)} ${text(info.active ? "The Deck layout is on." : "The Deck layout is off.")}${forced}`;
 }
 
 // The field Steam's keyboard should stay clear of, in screen pixels.

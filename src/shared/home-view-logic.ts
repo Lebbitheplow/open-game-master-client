@@ -209,17 +209,20 @@ export function canDuplicateFromHome(host: HomeHost, campaign: HomeCampaign, loc
 }
 
 // "3h ago" style, coarse on purpose: the point is whether it was today.
-export function relativeTime(iso: string | null, now: number): string {
+type HomeText = (key: string, values?: Readonly<Record<string, string | number>>) => string;
+const english: HomeText = (key, values = {}) => key.replace(/\{(\w+)\}/g, (part, name) => String(values[name] ?? part));
+
+export function relativeTime(iso: string | null, now: number, t = english): string {
   if (!iso) return "";
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
   const minutes = Math.max(0, Math.round((now - then) / 60000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return t("just now");
+  if (minutes < 60) return t("{minutes}m ago", { minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return t("{hours}h ago", { hours });
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days}d ago`;
+  if (days < 30) return t("{days}d ago", { days });
   return new Date(then).toLocaleDateString();
 }
 
@@ -227,12 +230,14 @@ export interface GroupOptions {
   hideOffline: boolean;
   deviceName: string;
   now: number;
+  text?: HomeText;
 }
 
 // One group per host, in feed order. The device world always shows (a tap
 // wakes it), a build without one never does, and "hide offline" drops the
 // servers and tunnels that cannot be reached right now.
 export function buildGroups(feed: HomeFeed, options: GroupOptions): HostGroup[] {
+  const t = options.text ?? english;
   const groups: HostGroup[] = [];
   for (const host of feed.hosts) {
     if (host.status === "unavailable") continue;
@@ -245,12 +250,12 @@ export function buildGroups(feed: HomeFeed, options: GroupOptions): HostGroup[] 
       action,
       reason,
     }));
-    const seen = host.status === "online" ? "" : relativeTime(host.lastSeenAt, options.now);
+    const seen = host.status === "online" ? "" : relativeTime(host.lastSeenAt, options.now, t);
     groups.push({
       host,
       label: hostLabel(host, options.deviceName),
       statusLabel: hostStatusLabel(host),
-      lastSeen: seen ? `last seen ${seen}` : "",
+      lastSeen: seen ? t("last seen {time}", { time: seen }) : "",
       rows,
     });
   }
@@ -264,23 +269,23 @@ export function buildGroups(feed: HomeFeed, options: GroupOptions): HostGroup[] 
 
 // "2 days ago" for the recap and the save slots. Coarse on purpose: a
 // title screen is not a log.
-export function agoLabel(iso: string | null | undefined, now = Date.now()): string {
+export function agoLabel(iso: string | null | undefined, now = Date.now(), t = english): string {
   if (!iso) return "";
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
   const minutes = Math.max(0, Math.round((now - then) / 60_000));
-  if (minutes < 2) return "just now";
-  if (minutes < 60) return `${minutes} minutes ago`;
+  if (minutes < 2) return t("just now");
+  if (minutes < 60) return t("{minutes} minutes ago", { minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours === 1 ? "an hour ago" : `${hours} hours ago`;
+  if (hours < 24) return hours === 1 ? t("an hour ago") : t("{hours} hours ago", { hours });
   const days = Math.round(hours / 24);
-  if (days < 7) return days === 1 ? "yesterday" : `${days} days ago`;
+  if (days < 7) return days === 1 ? t("yesterday") : t("{days} days ago", { days });
   const weeks = Math.round(days / 7);
-  if (weeks < 5) return weeks === 1 ? "a week ago" : `${weeks} weeks ago`;
+  if (weeks < 5) return weeks === 1 ? t("a week ago") : t("{weeks} weeks ago", { weeks });
   const months = Math.round(days / 30);
-  if (months < 12) return months <= 1 ? "a month ago" : `${months} months ago`;
+  if (months < 12) return months <= 1 ? t("a month ago") : t("{months} months ago", { months });
   const years = Math.round(days / 365);
-  return years <= 1 ? "a year ago" : `${years} years ago`;
+  return years <= 1 ? t("a year ago") : t("{years} years ago", { years });
 }
 
 // Roman numerals for chapter headings ("Chapter III").
@@ -326,10 +331,10 @@ export function sessionWhen(startsAt: string, locale?: string): string {
 
 // When the table meets next: "Next session Fri, Nov 6, 7:00 PM", or "" when
 // nothing is set, the tale is finished, or the host does not say.
-export function nextSessionLine(campaign: HomeCampaign, locale?: string): string {
+export function nextSessionLine(campaign: HomeCampaign, locale?: string, t = english): string {
   const next = campaign.status === "ended" ? null : campaign.glance?.session?.next;
   const when = next ? sessionWhen(next.startsAt, locale) : "";
-  return when ? `Next session ${when}` : "";
+  return when ? t("Next session {time}", { time: when }) : "";
 }
 
 // The door in.
@@ -343,12 +348,12 @@ export function enterLabel(campaign: HomeCampaign): string {
 // the chapter on a host without acts), the act's name when the chapter has
 // none yet, the scene after that, or the campaign's own description. ""
 // when the host had none of those to give.
-export function chapterLine(campaign: HomeCampaign): string {
+export function chapterLine(campaign: HomeCampaign, t = english): string {
   const chapter = campaign.glance?.chapter;
   const scene = campaign.scene?.trim() || "";
   if (chapter) {
-    const act = chapter.act ? `Act ${romanNumeral(chapter.act)}, ` : "";
-    const head = `${act}Chapter ${romanNumeral(chapter.index)}`;
+    const index = romanNumeral(chapter.index);
+    const head = chapter.act ? t("Act {act}, Chapter {chapter}", { act: romanNumeral(chapter.act), chapter: index }) : t("Chapter {chapter}", { chapter: index });
     const title = chapter.title.trim();
     if (title) return `${head} · ${title}`;
     const actTitle = chapter.actTitle?.trim() || "";
@@ -361,39 +366,40 @@ export function chapterLine(campaign: HomeCampaign): string {
 }
 
 // One line under a table's name: who you are there and how full it is.
-export function seatLine(campaign: HomeCampaign): string {
-  const seats = `${campaign.playerCount} of ${campaign.maxPlayers} seats`;
+export function seatLine(campaign: HomeCampaign, t = english): string {
+  const counts = { count: campaign.playerCount, max: campaign.maxPlayers };
+  const seats = t("{count} of {max} seats", counts);
   if (campaign.status === "lobby") {
-    return `Lobby · ${campaign.playerCount} of ${campaign.maxPlayers} ready`;
+    return t("Lobby · {count} of {max} ready", counts);
   }
-  const party = campaign.maxPlayers === 1 ? "solo" : seats;
-  if (campaign.playingAs) return `Playing as ${campaign.playingAs} · ${party}`;
-  if (campaign.dmSeat) return `Running the table · ${party}`;
-  return `No character yet · ${party}`;
+  const party = campaign.maxPlayers === 1 ? t("solo") : seats;
+  if (campaign.playingAs) return t("Playing as {name} · {party}", { name: campaign.playingAs, party });
+  if (campaign.dmSeat) return t("Running the table · {party}", { party });
+  return t("No character yet · {party}", { party });
 }
 
 // The save slot's one line: what state the table is in, in a few words.
-export function slotLine(campaign: HomeCampaign, now = Date.now()): string {
-  if (campaign.status === "lobby") return `${campaign.playerCount} of ${campaign.maxPlayers} ready`;
+export function slotLine(campaign: HomeCampaign, now = Date.now(), t = english): string {
+  if (campaign.status === "lobby") return t("{count} of {max} ready", { count: campaign.playerCount, max: campaign.maxPlayers });
   if (campaign.status === "ended") {
-    const ago = agoLabel(campaign.updatedAt, now);
-    return ago ? `Finished ${ago}` : "Finished";
+    const ago = agoLabel(campaign.updatedAt, now, t);
+    return ago ? t("Finished {time}", { time: ago }) : t("Finished");
   }
-  const next = nextSessionLine(campaign);
+  const next = nextSessionLine(campaign, undefined, t);
   if (next) return next;
-  if (campaign.glance?.session?.between) return "Between sessions";
-  if (campaign.dmSeat) return "Running the table";
-  const ago = agoLabel(campaign.glance?.recapAt ?? campaign.updatedAt, now);
-  return ago ? `Last played ${ago}` : "In play";
+  if (campaign.glance?.session?.between) return t("Between sessions");
+  if (campaign.dmSeat) return t("Running the table");
+  const ago = agoLabel(campaign.glance?.recapAt ?? campaign.updatedAt, now, t);
+  return ago ? t("Last played {time}", { time: ago }) : t("In play");
 }
 
 // The slot's small print: "Level 3 start · hard · solo", or "" when the
 // host did not say.
-export function slotMeta(campaign: HomeCampaign): string {
+export function slotMeta(campaign: HomeCampaign, t = english): string {
   const bits: string[] = [];
-  if (campaign.startingLevel) bits.push(`Level ${campaign.startingLevel} start`);
-  if (campaign.difficulty) bits.push(campaign.difficulty);
-  if (campaign.maxPlayers === 1) bits.push("solo");
+  if (campaign.startingLevel) bits.push(t("Level {level} start", { level: campaign.startingLevel }));
+  if (campaign.difficulty) bits.push(t(campaign.difficulty));
+  if (campaign.maxPlayers === 1) bits.push(t("solo"));
   return bits.join(" · ");
 }
 
