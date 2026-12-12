@@ -53,12 +53,12 @@ export const SHELL_LABELS: Record<string, readonly [de: string, fr?: string, es?
   "Begin your world": ["Erschaffe deine Welt", "Crée ton monde", "Crea tu mundo"],
   "Start playing": ["Losspielen", "Commencer à jouer", "Empezar a jugar"],
   "Story AI": ["Erzähler-KI", "IA de l’histoire", "IA de la historia"],
-  "Story AI for this device's world": ["Erzähler-KI für die Welt auf diesem Gerät", "IA de l’histoire pour le monde de cet appareil", "IA de la historia para el mundo de este dispositivo"],
+  "Story AI for this device's world": ["Erzähler-KI für die Welt auf diesem Gerät", "IA narrative pour le monde de cet appareil", "IA de la historia para el mundo de este dispositivo"],
   "No AI": ["Keine KI", "Sans IA", "Sin IA"],
-  "Your OpenAI API key": ["Dein OpenAI-API-Schlüssel", "Ta clé d’API OpenAI", "Tu clave de API de OpenAI"],
-  "An agent you already have": ["Einen vorhandenen Agenten nutzen", "Utiliser un agent déjà installé", "Usar un agente que ya tienes"],
+  "Your OpenAI API key": ["Dein OpenAI-API-Schlüssel", "Ta clé API OpenAI", "Tu clave de API de OpenAI"],
+  "An agent you already have": ["Einen vorhandenen Agenten nutzen", "Un agent que tu possèdes déjà", "Usar un agente que ya tienes"],
   "Local AI on this machine": ["Lokale KI auf diesem Rechner", "IA locale sur cette machine", "IA local en esta máquina"],
-  "Pick your storyteller": ["Wähle deinen Erzähler", "Choisis ton narrateur", "Elige tu narrador"],
+  "Pick your storyteller": ["Wähle deinen Erzähler", "Choisis ton conteur", "Elige tu narrador"],
   "Could not change the app language.": ["Die App-Sprache konnte nicht geändert werden.", "Impossible de changer la langue de l’application.", "No se pudo cambiar el idioma de la aplicación."],
   // The entry screens and Story AI setup, in German so far (a German
   // speaker's own wording). A language a line does not carry yet reads
