@@ -8,6 +8,7 @@ import {
   deckLaunchArgs,
   deckStatusLine,
   detectDeck,
+  dropSteamInputModule,
   parseDeckChoice,
   steamKeyboardUrl,
   withDeckChoice,
@@ -117,4 +118,15 @@ test("the legend names every control the navigator answers to", () => {
   for (const name of ["D-pad", "A", "B", "X", "L1", "R1", "L2", "Menu", "View"]) {
     assert.match(controls, new RegExp(`\\b${name}\\b`), name);
   }
+});
+
+test("Steam's own input module, which types every letter twice, is dropped and any other is kept", () => {
+  const gameMode = { GTK_IM_MODULE: "Steam", GAMESCOPE_WAYLAND_DISPLAY: "gamescope-0" };
+  assert.equal(dropSteamInputModule("linux", gameMode), true);
+  assert.deepEqual(gameMode, { GAMESCOPE_WAYLAND_DISPLAY: "gamescope-0" });
+  const ibus = { GTK_IM_MODULE: "ibus", SteamGameId: "12345" };
+  assert.equal(dropSteamInputModule("linux", ibus), false);
+  assert.equal(ibus.GTK_IM_MODULE, "ibus");
+  assert.equal(dropSteamInputModule("linux", {}), false);
+  assert.equal(dropSteamInputModule("win32", { GTK_IM_MODULE: "Steam" }), false);
 });

@@ -56,7 +56,7 @@ async function setupShutdown({ argv = [], profile = "" } = {}) {
     },
     // The shell's pages are isolated at start (src/main/isolation.ts): nothing to do here.
     "./isolation": { isolateShellPages: () => {} },
-    "../shared/deck": { detectDeck: () => ({ gameMode: false, active: false, device: false }), steamLaunched: () => false },
+    "../shared/deck": { detectDeck: () => ({ gameMode: false, active: false, device: false }), steamLaunched: () => false, dropSteamInputModule: () => false },
     "../shared/deep-link": { joinLinkFromArgv: () => null },
     "./app-names": { APP_ID: "com.opengamemaster.client" },
     "./local-ai/manager": { LocalAiManager: class { stop() { aiStops++; return ai.promise; } } },
