@@ -15,6 +15,8 @@ export interface PadHooks {
   settings(): void;
   // Steam's keyboard over a text box, or put away (field null).
   keyboard(field: HTMLElement | null): void;
+  // Whether a click on a text box brings that keyboard up as a touch does.
+  clickOpensKeyboard(): boolean;
   // A short line for the player, shown the way the shell shows its notices.
   notice(text: string): void;
 }
@@ -340,11 +342,12 @@ export function startGamepad(hooks: PadHooks): void {
   // A pad that was already awake before this page loaded.
   if (snapshots().length) run();
 
-  // Steam's keyboard for a text box touched on screen (Game Mode has no
-  // other keyboard), and put away when typing ends.
-  let touchedAt = 0;
+  // Steam's keyboard for a text box touched on screen, or clicked with the
+  // trackpad in Game Mode (which has no other keyboard), and put away when
+  // typing ends.
+  let touchedAt = -Infinity;
   window.addEventListener("pointerdown", (event) => {
-    if (event.pointerType === "touch") touchedAt = performance.now();
+    if (event.pointerType === "touch" || hooks.clickOpensKeyboard()) touchedAt = performance.now();
   }, true);
   document.addEventListener("focusin", (event) => {
     if (isTextField(event.target as Element) && performance.now() - touchedAt < 800) {

@@ -248,10 +248,31 @@ for (const [label, page, expected] of [
     const notices = [];
     // The pad is awake before the page loads, so the navigator starts at once.
     press(-1, 0);
-    startGamepad({ back() {}, menu() {}, settings() {}, keyboard() {}, notice: (text) => notices.push(text) });
+    startGamepad({ back() {}, menu() {}, settings() {}, keyboard() {}, clickOpensKeyboard: () => false, notice: (text) => notices.push(text) });
     press(PAD_INDEX.rb, 16);
     assert.deepEqual(notices, expected.notices ? [NO_TALK_NOTICE] : []);
     const talk = elements["[data-tour='composer-talk']"][0];
     assert.equal(talk?.events.includes("pointerdown") ?? false, expected.pressed);
+  });
+}
+
+for (const [label, pointerType, gameMode, opens] of [
+  ["a touched text box brings Steam's keyboard up", "touch", false, true],
+  ["a text box clicked with the trackpad in Game Mode brings it up too", "mouse", true, true],
+  ["a text box clicked on a desktop does not", "mouse", false, false],
+]) {
+  test(label, async () => {
+    const { startGamepad } = await gamepadModule;
+    padPage({ composer: false, talk: null });
+    const heard = {};
+    const listen = (name, listener) => void (heard[name] = listener);
+    globalThis.window.addEventListener = listen;
+    globalThis.document.addEventListener = listen;
+    const fields = [];
+    startGamepad({ back() {}, menu() {}, settings() {}, keyboard: (field) => fields.push(field), clickOpensKeyboard: () => gameMode, notice() {} });
+    const box = new globalThis.HTMLTextAreaElement("box");
+    heard.pointerdown({ pointerType });
+    heard.focusin({ target: box });
+    assert.deepEqual(fields, opens ? [box] : []);
   });
 }

@@ -2,7 +2,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { app, safeStorage, session, shell } from "electron";
-import { deckLaunchArgs, detectDeck, steamLaunched } from "../shared/deck";
+import { deckLaunchArgs, detectDeck, dropSteamInputModule, steamLaunched } from "../shared/deck";
 import { APP_ID } from "./app-names";
 import { joinLinkFromArgv, parseJoinLink, type JoinLink } from "../shared/deep-link";
 import { LocalAiManager } from "./local-ai/manager";
@@ -383,6 +383,8 @@ function main(): void {
 if (isUnsealHelper(process.argv)) {
   runUnsealHelper(app, safeStorage, process.argv);
 } else {
+  // Before the app is ready: GTK reads its input module with the first window.
+  dropSteamInputModule(process.platform, process.env);
   app.setName(KEYCHAIN_NAME);
   if (app.requestSingleInstanceLock()) {
     main();

@@ -76,6 +76,19 @@ export function steamLaunched(env: Env): boolean {
   );
 }
 
+// Steam names its own GTK input module (GTK_IM_MODULE=Steam) for what it
+// starts in Game Mode. That module lets a key press through, which Chromium
+// types, then commits the same letter again when the key is let go, so every
+// letter lands twice ("https" as "hhttttppss"), from Steam's keyboard and a
+// real one alike. Taken out of the environment before GTK reads it, GTK uses
+// its usual input method; any other module (ibus, fcitx) is the player's own
+// and stays. Says whether it was there.
+export function dropSteamInputModule(platform: string, env: Env): boolean {
+  if (platform !== "linux" || env.GTK_IM_MODULE?.trim().toLowerCase() !== "steam") return false;
+  delete env.GTK_IM_MODULE;
+  return true;
+}
+
 function osId(osRelease: string): string {
   const match = /^ID=["']?([^"'\n]*)/m.exec(osRelease);
   return (match?.[1] ?? "").trim().toLowerCase();

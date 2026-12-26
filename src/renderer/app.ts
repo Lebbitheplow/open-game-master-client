@@ -213,6 +213,9 @@ startGamepad({
     const multiline = field instanceof HTMLTextAreaElement || field.isContentEditable;
     void window.odm.steamKeyboard(true, { x: box.left, y: box.top, width: box.width, height: box.height }, multiline);
   },
+  // Steam's input module did this in Game Mode until the app stopped loading
+  // it (dropSteamInputModule in src/shared/deck.ts).
+  clickOpensKeyboard: () => state.appInfo?.deck?.gameMode === true,
   notice: showShellToast,
 });
 
