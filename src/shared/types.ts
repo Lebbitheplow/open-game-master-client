@@ -555,6 +555,9 @@ export type ShellEvent =
   // or, from home, leave the app.
   | { kind: "back" }
   | { kind: "join-request"; origin: string; code: string; knownServerId: string }
+  // An invite to a server this app is signed in to (desktop): the page opens
+  // it in its own screens, at the table the code names when there is one.
+  | { kind: "open-server"; serverId: string; code: string }
   | { kind: "local-status"; status: LocalStatus }
   | { kind: "tunnel-status"; status: TunnelStatus }
   | { kind: "local-ai-progress"; status: LocalAiStatus }

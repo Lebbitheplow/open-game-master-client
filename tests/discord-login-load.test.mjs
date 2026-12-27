@@ -51,12 +51,15 @@ function loginWindow() {
   win.win = {
     contentView: { addChildView() {}, removeChildView() {} },
     getContentSize: () => [1280, 800],
-    webContents: { send() {} },
+    isFocused: () => true,
+    webContents: { send() {}, focus() { win.pageFocused = true; } },
   };
   return win;
 }
 
 function assertClean(win, view) {
+  // The keyboard goes back to the app's page with the view gone.
+  assert.equal(win.pageFocused, true);
   assert.equal(win.viewOrigin(), "");
   assert.equal(cookies.listenerCount("changed"), 0);
   assert.equal(view.webContents.listenerCount("did-navigate"), 0);

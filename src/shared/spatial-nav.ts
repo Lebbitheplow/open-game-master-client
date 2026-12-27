@@ -107,6 +107,29 @@ export function pickFirst(candidates: readonly Box[], viewport: { width: number;
   return best;
 }
 
+// Whether something on the page that carries a menu's, a list's or a
+// dialog's role is open over it, so the highlight stays inside until it
+// closes. The same roles also mark parts of a page: the Workshop's list of
+// entries is a listbox that never closes, a notice there is an alertdialog,
+// and the voice panel is a dialog beside the table. Taken for something
+// open, each held the highlight for good, with B closing nothing.
+export interface LayerFacts {
+  role: string;
+  // Its CSS position, lifted off the page (fixed, absolute) or not.
+  position: string;
+  // It covers the window.
+  covers: boolean;
+  // Its trigger says it is open (aria-expanded, aria-controls).
+  expanded: boolean;
+}
+
+export function holdsHighlight({ role, position, covers, expanded }: LayerFacts): boolean {
+  if (role === "menu") return true;
+  if (role === "listbox") return expanded || position === "fixed" || position === "absolute";
+  if (role === "alertdialog") return position === "fixed";
+  return role === "dialog" && position === "fixed" && covers;
+}
+
 // A control that takes some D-pad presses as a change of its own value
 // rather than a move away: a drawn slider (the kit's level controls) takes
 // left and right, and a window splitter (the table's arrangement, server
