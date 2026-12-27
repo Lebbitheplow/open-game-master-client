@@ -4,7 +4,7 @@ import { formatShellText, localizeShellComputed, localizeShellPlaceholder, local
 // on this machine), the guided local install with its progress, the
 // optional image stack, the API key form, and an agent's offer to paint too.
 import { backLink, formCard, intro, loadingScreen, show } from "./chrome.js";
-import { button, chip, el, icon, shellButton, shellElement, shellInput } from "./dom.js";
+import { chip, el, icon, shellButton, shellElement, shellInput } from "./dom.js";
 import type { IconName } from "./dom.js";
 import { renderHome } from "./home.js";
 import { playLocal } from "./local.js";
@@ -38,8 +38,8 @@ export const aiProgress: { current: { fill: HTMLElement; label: HTMLElement } | 
 
 function choice(
   iconName: IconName,
-  title: string,
-  desc: string,
+  title: string | (() => string),
+  desc: string | (() => string),
   onClick?: () => void,
   tag = "",
 ): HTMLButtonElement {
@@ -48,9 +48,9 @@ function choice(
   btn.append(chip(iconName));
   const text = el("span", "text");
   const heading = el("span", "title");
-  heading.append(localizeShellText(el("span", "", title), title));
-  if (tag) heading.append(el("span", "tag", tag));
-  text.append(heading, shellElement("span", "desc", desc));
+  heading.append(typeof title === "string" ? shellElement("span", "", title) : localizeShellComputed(el("span"), title));
+  if (tag) heading.append(shellElement("span", "tag", tag));
+  text.append(heading, typeof desc === "string" ? shellElement("span", "desc", desc) : localizeShellComputed(el("span", "desc"), desc));
   btn.append(text);
   if (onClick) btn.addEventListener("click", onClick);
   return btn;
@@ -67,7 +67,10 @@ function currentCard(summary: SavedAi["summary"] | null): HTMLElement | null {
   head.append(chip("sparkles"));
   const grow = el("div", "grow");
   grow.append(shellElement("div", "name", "Your world plays with"));
-  for (const line of [summary.story, summary.pictures, summary.narration]) grow.append(shellElement("div", "detail", line));
+  for (const [line, fallback] of [[summary.storyLine, summary.story], [summary.pictureLine, summary.pictures]] as const) {
+    grow.append(line ? localizeShellComputed(el("div", "detail"), () => formatShellText(line.key, line.values)) : shellElement("div", "detail", fallback));
+  }
+  grow.append(shellElement("div", "detail", summary.narration));
   head.append(grow);
   card.append(head);
   card.style.marginBottom = "1.25rem";
@@ -234,7 +237,7 @@ function localAiStatusCard(status: LocalAiStatus | null): HTMLElement | null {
   const head = el("div", "head");
   head.append(chip("cpu"));
   const grow = el("div", "grow");
-  grow.append(el("div", "name", "Installed on this machine"));
+  grow.append(shellElement("div", "name", "Installed on this machine"));
   if (status.installedTierId) {
     const utility = status.utilityInstalled ? " + utility model" : "";
     const state = status.busy === "starting"
@@ -244,10 +247,12 @@ function localAiStatusCard(status: LocalAiStatus | null): HTMLElement | null {
         : status.external
           ? "running (a server started outside the app answers on its port)"
           : "running";
-    grow.append(el("div", "detail", `${status.installedLabel || "Story model"}${utility}: ${state}.`));
+    grow.append(localizeShellComputed(el("div", "detail"), () => formatShellText("{model}{utility}: {state}.", {
+      model: shellText(status.installedLabel || "Story model"), utility: shellText(utility), state: shellText(state),
+    })));
     // Which build and which card, so "it runs on my integrated graphics"
     // can be seen here rather than guessed from the speed.
-    if (status.engine) grow.append(el("div", "detail", `Engine: ${status.engine}.`));
+    if (status.engine) grow.append(localizeShellComputed(el("div", "detail"), () => formatShellText("Engine: {engine}.", { engine: status.engine || "" })));
     // What stopped it, in the manager's words: a missing engine, a crash
     // with its exit code, a server that keeps dying. Without this line a
     // stopped AI only ever surfaced as a failed turn in the campaign.
@@ -255,7 +260,7 @@ function localAiStatusCard(status: LocalAiStatus | null): HTMLElement | null {
   }
   if (status.comfy.installed) {
     grow.append(
-      el("div", "detail", `Image generation (ComfyUI): ${status.comfy.running ? "running" : "stopped"}.`),
+      localizeShellComputed(el("div", "detail"), () => formatShellText("Image generation (ComfyUI): {state}.", { state: shellText(status.comfy.running ? "running" : "stopped") })),
     );
     if (status.comfy.error) grow.append(el("p", "error", status.comfy.error));
   }
@@ -268,9 +273,9 @@ function localAiStatusCard(status: LocalAiStatus | null): HTMLElement | null {
   }
   if (status.installedTierId && !status.running && !status.busy) {
     actions.append(
-      button("secondary", "Start the story AI", (btn) => {
+      shellButton("secondary", "Start the story AI", (btn) => {
         btn.disabled = true;
-        btn.textContent = "Starting...";
+        localizeShellText(btn.querySelector<HTMLElement>(":scope > span")!, "Starting...");
         void window.odm.localAiStart().then((result) => {
           if (result.ok) renderLocalAi(true, result.status);
           else renderError(result.error);
@@ -280,8 +285,8 @@ function localAiStatusCard(status: LocalAiStatus | null): HTMLElement | null {
   }
   const uninstall = (label: string, component: "text" | "images", prompt: string): void => {
     actions.append(
-      button("quiet danger", label, (btn) => {
-        if (!confirm(prompt)) return;
+      shellButton("quiet danger", label, (btn) => {
+        if (!confirm(shellText(prompt))) return;
         btn.disabled = true;
         void window.odm.localAiUninstall(component).then((result) => {
           if (!result.ok) renderError(result.error);
@@ -325,22 +330,23 @@ async function startLocalAiFlow(): Promise<void> {
 
 function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void {
   state.screenName = "local-ai-tiers";
-  const gpu = hardware.gpuName || "This machine";
-  const memory = hardware.unifiedMemory
-    ? `${hardware.ramGb} GB unified memory`
-    : `${hardware.vramGb} GB graphics memory, ${hardware.ramGb} GB RAM`;
+  const memory = () => hardware.unifiedMemory
+    ? formatShellText("{ram} GB unified memory", { ram: hardware.ramGb })
+    : formatShellText("{vram} GB graphics memory, {ram} GB RAM", { vram: hardware.vramGb, ram: hardware.ramGb });
   const choices = el("div", "choices");
   for (const tier of tiers) {
     const tag = tier.installed ? "installed" : tier.recommended ? "recommended" : "";
     // A tier that fits only with part of it in system memory says what that
     // costs, so nobody picks the slow one thinking it is the better one.
-    const desc = `${tier.detail} ${tier.sizeGb} GB download${
-      !tier.fits && !tier.installed
-        ? `; needs about ${tier.needsGb} GB of memory`
+    const desc = () => formatShellText("{detail} {size} GB download{note}.", {
+      detail: shellText(tier.detail),
+      size: tier.sizeGb,
+      note: !tier.fits && !tier.installed
+        ? formatShellText("; needs about {memory} GB of memory", { memory: tier.needsGb })
         : tier.systemMemory
-          ? `. Too big for this card: part of it runs from system memory, so every turn is slower`
-          : ""
-    }.`;
+          ? shellText(". Too big for this card: part of it runs from system memory, so every turn is slower")
+          : "",
+    });
     const btn = choice(
       "sparkles",
       tier.label,
@@ -357,7 +363,7 @@ function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void 
   needs.href = REQUIREMENTS_URL;
   needs.target = "_blank";
   needs.rel = "noopener noreferrer";
-  needs.append(icon("book"), document.createTextNode("What each storyteller needs"));
+  needs.append(icon("book"), shellElement("span", "", "What each storyteller needs"));
   const needsLine = el("div", "actions");
   needsLine.style.marginTop = "1rem";
   needsLine.append(needs);
@@ -366,9 +372,10 @@ function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void 
     backLink("Story AI", () => renderLocalAi()),
     intro(
       "Pick your storyteller",
-      tiers.some((tier) => tier.fits)
-        ? `${gpu}: ${memory}. Greyed-out choices need more memory.`
-        : `${gpu}: ${memory}. A local storyteller needs at least ${LOCAL_AI_MINIMUM_GB} GB of graphics memory (24 GB of memory on a Mac), so this machine is below it. An API key, an agent you already pay for or a person at the table tells the story here instead.`,
+      () => formatShellText(tiers.some((tier) => tier.fits)
+        ? "{gpu}: {memory}. Greyed-out choices need more memory."
+        : "{gpu}: {memory}. A local storyteller needs at least {min} GB of graphics memory (24 GB of memory on a Mac), so this machine is below it. An API key, an agent you already pay for or a person at the table tells the story here instead.",
+      { gpu: hardware.gpuName || shellText("This machine"), memory: memory(), min: LOCAL_AI_MINIMUM_GB }),
     ),
     gpuPicker(hardware),
     choices,
@@ -383,11 +390,11 @@ function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void 
 function gpuPicker(hardware: HardwareInfo): HTMLElement | null {
   const gpus = hardware.gpus ?? [];
   if (gpus.length < 2) return null;
-  const wrap = el("label", "", "Graphics card for the storyteller");
+  const wrap = el("label");
+  wrap.append(shellElement("span", "", "Graphics card for the storyteller"));
   const select = el("select");
   for (const gpu of gpus) {
-    const memory = gpu.integrated ? "integrated, shares system memory" : `${gpu.vramGb} GB`;
-    const option = el("option", "", `${gpu.name} (${memory})`);
+    const option = localizeShellComputed(el("option"), () => `${gpu.name} (${gpu.integrated ? shellText("integrated, shares system memory") : `${gpu.vramGb} GB`})`);
     option.value = gpu.id;
     select.append(option);
   }
@@ -421,13 +428,13 @@ function progressCard(label: HTMLElement): { card: HTMLElement; fill: HTMLElemen
 
 function renderLocalAiInstall(tier: LocalAiTier): void {
   state.screenName = "local-ai-install";
-  const label = el("p", "hint", "Starting...");
+  const label = shellElement("p", "hint", "Starting...");
   const { card, fill } = progressCard(label);
   aiProgress.current = { fill, label };
   show(
     "narrow",
     intro(
-      `Setting up ${tier.label.toLowerCase()}`,
+      () => formatShellText("Setting up {tier}", { tier: shellText(tier.label).toLowerCase() }),
       "Keep the app open. Large downloads resume where they left off if interrupted.",
     ),
     card,
@@ -438,7 +445,7 @@ function renderLocalAiInstall(tier: LocalAiTier): void {
       show(
         "narrow",
         backLink("Story AI", () => void startLocalAiFlow()),
-        intro(`Setting up ${tier.label.toLowerCase()}`, ""),
+        intro(() => formatShellText("Setting up {tier}", { tier: shellText(tier.label).toLowerCase() }), ""),
         formCard(el("p", "error", result.error)),
       );
       return;
@@ -472,7 +479,7 @@ async function enterLocalWorld(): Promise<void> {
 function renderWarning(warning: string, title = "Installed, with one loose end", tone: "error" | "hint" = "error"): void {
   state.screenName = "local-ai-warning";
   const card = formCard(el("p", tone, warning));
-  const cont = button("primary", "Continue", () => void enterLocalWorld(), "play");
+  const cont = shellButton("primary", "Continue", () => void enterLocalWorld(), "play");
   cont.classList.add("block");
   card.append(cont);
   show("narrow", intro(title, ""), card);
@@ -483,7 +490,7 @@ function renderWarning(warning: string, title = "Installed, with one loose end",
 // app's data, and a player could not find it to report the failure.
 function comfyLogButton(): HTMLElement | null {
   const reveal = window.odm.showComfyLog;
-  return reveal ? button("secondary", "Show comfy.log", () => void reveal(), "scroll") : null;
+  return reveal ? shellButton("secondary", "Show comfy.log", () => void reveal(), "scroll") : null;
 }
 
 // Asks first whether a ComfyUI the player runs themselves answers: then the
@@ -505,10 +512,10 @@ function renderOutsideComfyOffer(origin: string, warning: string): void {
   const use = choice(
     "image",
     "Use the ComfyUI already running here",
-    `Nothing to download. The world paints with yours at ${origin}, using the models you already have.`,
+    () => formatShellText("Nothing to download. The world paints with yours at {origin}, using the models you already have.", { origin }),
     () => void useOutsideComfy(),
   );
-  use.querySelector(".title")?.append(el("span", "tag", "suggested"));
+  use.querySelector(".title")?.append(shellElement("span", "tag", "suggested"));
   choices.append(
     use,
     choice("play", "Skip for now", "Play with the story model only. You can add images later.", () =>
@@ -580,7 +587,7 @@ function renderComfyInstallOffer(warning: string): void {
 
 function renderComfyInstall(): void {
   state.screenName = "local-ai-comfy-install";
-  const label = el("p", "hint", "Starting...");
+  const label = shellElement("p", "hint", "Starting...");
   const { card, fill } = progressCard(label);
   aiProgress.current = { fill, label };
   show(
@@ -617,7 +624,8 @@ let keyFormTouched = false;
 // may still serve a model by name. `blank` names the empty choice where one
 // is allowed (the utility model follows the Game Master's).
 function modelPicker(labelText: string, initial: string, blank = "") {
-  const label = shellElement("label", "", labelText);
+  const label = el("label");
+  label.append(shellElement("span", "", labelText));
   const select = el("select");
   const typed = el("input");
   typed.type = "text";
@@ -627,8 +635,8 @@ function modelPicker(labelText: string, initial: string, blank = "") {
   label.append(select, typed);
   // The pick to keep across a re-list: the saved model, then the player's.
   let current = initial;
-  const option = (value: string, text: string) => {
-    const entry = el("option", "", text);
+  const option = (value: string, text: string | (() => string)) => {
+    const entry = typeof text === "string" ? el("option", "", text) : localizeShellComputed(el("option"), text);
     entry.value = value;
     return entry;
   };
@@ -636,7 +644,7 @@ function modelPicker(labelText: string, initial: string, blank = "") {
     select.hidden = false;
     typed.hidden = true;
     select.disabled = true;
-    select.replaceChildren(option("", shellText("Enter the key first")));
+    select.replaceChildren(option("", () => shellText("Enter the key first")));
   };
   const byName = () => {
     select.hidden = true;
@@ -666,11 +674,11 @@ function modelPicker(labelText: string, initial: string, blank = "") {
       typed.hidden = true;
       select.disabled = false;
       const entries = models.map((model) =>
-        option(model.id, model.id === recommended ? `${model.label}${shellText(" (recommended)")}` : model.label),
+        option(model.id, () => model.id === recommended ? `${model.label}${shellText(" (recommended)")}` : model.label),
       );
       // A saved model the list no longer names stays pickable.
       if (current && !models.some((model) => model.id === current)) entries.push(option(current, current));
-      select.replaceChildren(...(blank ? [option("", shellText(blank))] : []), ...entries);
+      select.replaceChildren(...(blank ? [option("", () => shellText(blank))] : []), ...entries);
       if (!blank && !current) current = recommended || models[0]?.id || "";
       select.value = current;
     },
@@ -708,7 +716,8 @@ function renderKeyForm(saved: SavedAi | null = null): void {
   const savedProvider: KeyProviderId = saved?.keySaved ? providerForUrl(saved.baseUrl) : "openai";
   const form = el("form");
 
-  const providerLabel = shellElement("label", "", "Provider");
+  const providerLabel = el("label");
+  providerLabel.append(shellElement("span", "", "Provider"));
   const providerField = el("select");
   for (const entry of KEY_PROVIDERS) {
     const option = entry.id === "other" ? shellElement("option", "", "Another provider") : el("option", "", entry.label);
@@ -952,36 +961,36 @@ export function renderAgentPictures(agent: string): void {
       return;
     }
     const choices = el("div", "choices");
-    const paint = choice("image", `Let ${agent} paint`, "One test map now, the way a table asks for one. Pictures then come from the same sign-in and plan it tells the story on.", () =>
+    const paint = choice("image", () => formatShellText("Let {agent} paint", { agent }), "One test map now, the way a table asks for one. Pictures then come from the same sign-in and plan it tells the story on.", () =>
       void paintTest(),
     );
-    paint.querySelector(".title")?.append(el("span", "tag", "suggested"));
+    paint.querySelector(".title")?.append(shellElement("span", "tag", "suggested"));
     choices.append(
       paint,
       choice("play", "Not now", "Tables use painted placeholders. You can switch this on later in Admin > Image generation.", () => void enterLocalWorld()),
     );
     show(
       "mid",
-      intro(`${agent} can paint too`, `${agent} tells your world's story now. It has an image tool of its own, so the same sign-in can paint character portraits, scenes and battle maps.`),
+      intro(() => formatShellText("{agent} can paint too", { agent }), () => formatShellText("{agent} tells your world's story now. It has an image tool of its own, so the same sign-in can paint character portraits, scenes and battle maps.", { agent })),
       choices,
     );
   });
   async function paintTest(): Promise<void> {
-    const label = el("p", "hint", `Asking ${agent} for a test map. This can take a minute or two.`);
+    const label = localizeShellComputed(el("p", "hint"), () => formatShellText("Asking {agent} for a test map. This can take a minute or two.", { agent }));
     const { card } = progressCard(label);
     card.querySelector(".progress")?.classList.add("indeterminate");
-    show("narrow", intro(`${agent} is painting`, "Keep the app open."), card);
+    show("narrow", intro(() => formatShellText("{agent} is painting", { agent }), "Keep the app open."), card);
     const result = await odm.localHarnessPictures!().catch((err: unknown) => ({ ok: false as const, error: String(err) }));
     if (!result.ok) {
       const retry = formCard(
         el("p", "error", result.error),
-        button("primary", "Try again", () => void paintTest(), "refresh"),
-        button("quiet", "Not now", () => void enterLocalWorld()),
+        shellButton("primary", "Try again", () => void paintTest(), "refresh"),
+        shellButton("quiet", "Not now", () => void enterLocalWorld()),
       );
       show("narrow", intro("The test map did not come back", "Nothing was switched on. Tables keep their placeholders."), retry);
       return;
     }
-    const cont = button("primary", "Continue", () => void enterLocalWorld(), "play");
+    const cont = shellButton("primary", "Continue", () => void enterLocalWorld(), "play");
     cont.classList.add("block");
     // A map that painted but could not be fetched to show still counts:
     // the world paints with the agent already, so only the words change.
@@ -990,11 +999,18 @@ export function renderAgentPictures(agent: string): void {
     if (result.image) {
       img = el("img", "agent-test-picture");
       img.src = result.image;
-      img.alt = "The test map";
+      img.alt = shellText("The test map");
     }
     show(
       "narrow",
-      intro(`${agent} paints your tables`, result.moved ? `${painted}, and ${result.moved} campaign${result.moved === 1 ? "" : "s"} that could not paint now use it too.` : `${painted}. New campaigns paint with it from now on.`),
+      intro(() => formatShellText("{agent} paints your tables", { agent }), () => formatShellText(
+        result.moved
+          ? result.moved === 1
+            ? "{painted}, and {count} campaign that could not paint now use it too."
+            : "{painted}, and {count} campaigns that could not paint now use it too."
+          : "{painted}. New campaigns paint with it from now on.",
+        { painted: shellText(painted), count: result.moved },
+      )),
       formCard(img, cont),
     );
   }
@@ -1003,7 +1019,7 @@ export function renderAgentPictures(agent: string): void {
 function renderAiNotice(notice: string): void {
   state.screenName = "local-ai-notice";
   const card = formCard(el("p", "sub", notice));
-  const cont = button("primary", "Continue", () => void enterLocalWorld(), "play");
+  const cont = shellButton("primary", "Continue", () => void enterLocalWorld(), "play");
   cont.classList.add("block");
   card.append(cont);
   show("narrow", intro("Your key is saved", ""), card);

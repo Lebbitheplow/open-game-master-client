@@ -6,11 +6,11 @@
 // memory note: Settings repaints on every status event of the world, and
 // waking it sends two.
 import { intro, onLeaveScreen, show } from "./chrome.js";
-import { shellButton as button, chip, copyText, el, input, shellElement, spinner } from "./dom.js";
+import { shellButton as button, chip, copyText, el, shellInput, shellElement, spinner } from "./dom.js";
 import type { IconName } from "./dom.js";
 import { renderLocalAi, startGuidedSetup } from "./local-ai.js";
 import { row, section } from "./settings.js";
-import { formatShellText, localizeShellLabel, shellText } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, shellText } from "./shell-language.js";
 import { isAndroid, state } from "./state.js";
 import {
   SOUND_PACK_MB,
@@ -111,7 +111,7 @@ function askNarration(): void {
   if (!ask) return;
   media.narrationAsked = true;
   void ask()
-    .catch(() => ({ ok: false as const, error: "Your world did not answer." }))
+    .catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }))
     .then((result) => {
       if (result.ok) {
         media.narration = result.narration;
@@ -148,7 +148,7 @@ function askLibrary(install: boolean): void {
   media.libraryAsked = true;
   if (install) media.libraryStarting = true;
   void ask(install)
-    .catch(() => ({ ok: false as const, error: "Your world did not answer." }))
+    .catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }))
     .then(applyLibrary);
 }
 
@@ -157,7 +157,7 @@ async function choose(choice: NarrationChoice): Promise<void> {
   if (!save || media.busy) return;
   media.busy = true;
   setNote({ kind: "working", text: "Saving..." });
-  const result = await save(choice).catch(() => ({ ok: false as const, error: "Your world did not answer." }));
+  const result = await save(choice).catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }));
   media.busy = false;
   if (!result.ok) {
     setNote({ kind: "error", message: result.error });
@@ -184,7 +184,7 @@ async function hearSample(): Promise<void> {
   if (!ask || media.busy) return;
   media.busy = true;
   setNote({ kind: "working", text: "Asking for a sample. The first one can take a few seconds." });
-  const result = await ask().catch(() => ({ ok: false as const, error: "Your world did not answer." }));
+  const result = await ask().catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }));
   media.busy = false;
   if (!result.ok) {
     setNote({ kind: "error", message: result.error });
@@ -213,13 +213,13 @@ function noteNodes(note: Note): HTMLElement[] {
       return [];
     case "working": {
       const line = el("p", "hint memory-working");
-      line.append(spinner(), document.createTextNode(` ${note.text}`));
+      line.append(spinner(), shellElement("span", "", note.text));
       return [line];
     }
     case "done":
-      return [el("p", "hint", note.text)];
+      return [shellElement("p", "hint", note.text)];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [shellElement("p", "error tt-shake", note.message)];
   }
 }
 
@@ -265,10 +265,10 @@ function kokoroHelp(): HTMLDetailsElement {
 function commandLine({ label, command }: KokoroCommand): HTMLElement {
   const line = el("div", "settings-row");
   const text = el("span", "grow");
-  text.append(el("span", "settings-label", label), el("code", "media-command", command));
+  text.append(shellElement("span", "settings-label", label), el("code", "media-command", command));
   const copy = button("secondary", "Copy", (btn) => {
     void copyText(command).then((ok) => {
-      btn.lastChild!.textContent = ok ? "Copied" : "Copy failed";
+      localizeShellText(btn.querySelector<HTMLElement>(":scope > span")!, ok ? "Copied" : "Copy failed");
     });
   }, "copy");
   line.append(text, copy);
@@ -278,17 +278,17 @@ function commandLine({ label, command }: KokoroCommand): HTMLElement {
 function kokoroElsewhere(): HTMLDetailsElement {
   const box = el("details", "tuning");
   box.append(shellElement("summary", "", isAndroid ? "Kokoro on a computer on your network" : "Kokoro on another computer"));
-  const [label, field] = input("Its address", "text", media.narration?.kokoroUrl ?? "");
+  const [label, field] = shellInput("Its address", "text", media.narration?.kokoroUrl ?? "");
   field.placeholder = "192.168.1.20:8880";
   const error = el("p", "error");
   const save = button("secondary", "Use this Kokoro", () => {
     const url = cleanKokoroUrl(field.value);
     if (!url) {
-      error.textContent = "Type the address Kokoro answers on, like 192.168.1.20:8880.";
+      localizeShellText(error, "Type the address Kokoro answers on, like 192.168.1.20:8880.");
       field.focus();
       return;
     }
-    error.textContent = "";
+    localizeShellText(error, "");
     void choose({ kind: "kokoro", url });
   }, "check");
   box.append(label, error, save);
@@ -333,7 +333,7 @@ export function worldMediaSection(setup = false): HTMLElement | null {
     }
   });
   const off = voiceChoice("book", "On screen only", () => void choose({ kind: "off" }));
-  off.desc.textContent = shellText("Nothing is read aloud; the story stays on screen.");
+  localizeShellText(off.desc, "Nothing is read aloud; the story stays on screen.");
   group.append(openai.btn, kokoro.btn, off.btn);
   const sampleRow = row(
     "Hear how your tables will sound",
@@ -349,7 +349,7 @@ export function worldMediaSection(setup = false): HTMLElement | null {
   const bar = el("div", "progress");
   const fill = el("div", "progress-fill");
   bar.append(fill);
-  const download = button("secondary", formatShellText("Download the sound library (about {size} MB)", { size: SOUND_PACK_MB }), () => {
+  const download = button("secondary", "", () => {
     askLibrary(true);
     media.repaint?.();
   }, "download");
@@ -361,32 +361,32 @@ export function worldMediaSection(setup = false): HTMLElement | null {
   let shownNote: Note | null = null;
   const paint = (): void => {
     const narration = media.narration;
-    narrationLine.textContent = narration
-      ? shellText(narrationSummary(narration))
-      : media.narrationError || shellText("Asking your world what reads its story aloud...");
+    localizeShellComputed(narrationLine, () => narration
+      ? shellText(narrationSummary(narration, formatShellText))
+      : media.narrationError || shellText("Asking your world what reads its story aloud..."));
     const effect = narration ? narrationInEffect(narration) : "";
     for (const [id, choice] of [["openai", openai], ["kokoro", kokoro], ["off", off]] as const) {
       choice.btn.setAttribute("aria-checked", String(effect === id));
       choice.btn.disabled = media.busy || !narration;
     }
-    openai.desc.textContent = shellText(narration?.keySaved
+    localizeShellText(openai.desc, narration?.keySaved
       ? "Natural voices on the OpenAI key this world holds, billed per passage."
       : "Needs an OpenAI key. Opens Story AI, where the key form offers the voices too.");
-    kokoro.desc.textContent = narration?.found
+    localizeShellComputed(kokoro.desc, () => narration?.found
       ? formatShellText("Free, private voices from the Kokoro answering at {host}.", { host: hostOf(narration.found) })
       : narration?.kokoroUrl
         ? formatShellText("Free voices from the Kokoro at {host}.", { host: hostOf(narration.kokoroUrl) })
         : isAndroid
           ? shellText("Free voices from a Kokoro on a computer on your network. Its address goes below.")
-          : shellText("Free, private voices on this computer. Kokoro is not running here yet; see how to start it below.");
+          : shellText("Free, private voices on this computer. Kokoro is not running here yet; see how to start it below."));
     if (help) help.hidden = Boolean(narration?.found);
     sampleRow.hidden = !narration || effect === "off" || effect === "" || (effect === "openai" && !narration.keySaved);
     (sampleRow.querySelector("button") as HTMLButtonElement).disabled = media.busy;
 
     const library = media.library;
-    libraryLine.textContent = library
-      ? soundLibrarySummary(library)
-      : media.libraryError || shellText("Asking your world about its sound library...");
+    localizeShellComputed(libraryLine, () => library
+      ? soundLibrarySummary(library, formatShellText)
+      : media.libraryError || shellText("Asking your world about its sound library..."));
     const installing = library?.status === "installing";
     bar.hidden = !installing;
     fill.style.width = `${Math.max(3, Math.round((library?.progress ?? 0) * 100))}%`;
@@ -394,8 +394,8 @@ export function worldMediaSection(setup = false): HTMLElement | null {
     libraryRow.hidden = !offer;
     download.disabled = media.libraryStarting;
     download.className = `btn ${offer === "again" ? "quiet" : "secondary"}`;
-    download.lastChild!.textContent =
-      offer === "retry" ? shellText("Try the download again") : offer === "again" ? formatShellText("Download again (about {size} MB)", { size: SOUND_PACK_MB }) : formatShellText("Download the sound library (about {size} MB)", { size: SOUND_PACK_MB });
+    localizeShellComputed(download.querySelector<HTMLElement>(":scope > span")!, () =>
+      offer === "retry" ? shellText("Try the download again") : offer === "again" ? formatShellText("Download again (about {size} MB)", { size: SOUND_PACK_MB }) : formatShellText("Download the sound library (about {size} MB)", { size: SOUND_PACK_MB }));
 
     if (shownNote === media.note) return;
     shownNote = media.note;

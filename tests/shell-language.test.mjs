@@ -5,7 +5,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
-  APP_LANGUAGES, SHELL_LABELS, SHELL_RU, SHELL_TR, SHELL_ZH, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
+  APP_LANGUAGES, SHELL_LABELS, SHELL_RU, SHELL_TR, SHELL_ZH, SHELL_ZH_SHARED, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
+  localizeShellComputed, localizeShellLabel, localizeShellPlaceholder, localizeShellText, localizeShellTitle, syncShellLanguage,
 } from "../src/renderer/shell-language.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +38,7 @@ test("the first shell paint reads the existing reader preference", () => {
 });
 
 test("automatic follows the currently resolved locale, with English fallback", () => {
+  assert.equal(appLanguage("auto"), "en");
   assert.equal(appLanguage("auto", "es-MX"), "es");
   assert.equal(appLanguage("auto", "fr-CA"), "fr");
   assert.equal(appLanguage("auto", "pt-BR"), "en");
@@ -132,7 +134,8 @@ test("every shell line is in the one table, whole or German so far", () => {
 // shell line has its Chinese, each keeps the English line's placeholders, and
 // a word the server's zh.json also carries reads the same in both.
 test("the shell's Chinese covers every line and reads as the server's catalog", () => {
-  for (const key of Object.keys(SHELL_LABELS)) assert.ok(Object.hasOwn(SHELL_ZH, key), key);
+  for (const key of Object.keys(SHELL_LABELS)) assert.ok(Object.hasOwn(SHELL_ZH_SHARED, key), key);
+  for (const [key, value] of Object.entries(SHELL_ZH_SHARED)) assert.equal(SHELL_ZH[key], value, key);
   for (const [key, said] of Object.entries(SHELL_ZH)) {
     assert.deepEqual([...said.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort(), key);
     assert.doesNotMatch(said, /您/, key);
@@ -147,7 +150,10 @@ test("the shell's Chinese covers every line and reads as the server's catalog", 
 });
 
 test("the shell's Turkish covers the full catalog and preserves interpolation", () => {
-  for (const key of Object.keys(SHELL_ZH)) assert.ok(Object.hasOwn(SHELL_TR, key), key);
+  // Keep the common key set independently anchored even if the same key
+  // goes missing in both the Turkish and Russian tables.
+  for (const key of Object.keys(SHELL_ZH_SHARED)) assert.ok(Object.hasOwn(SHELL_TR, key), key);
+  for (const key of Object.keys(SHELL_RU)) assert.ok(Object.hasOwn(SHELL_TR, key), key);
   for (const [key, said] of Object.entries(SHELL_TR)) {
     const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
     assert.deepEqual(placeholders(said), placeholders(key), key);
@@ -180,5 +186,69 @@ test("the shell's Russian uses the same terms as the game's Russian catalog", { 
   assert.equal(messages.Language, "Язык");
   for (const [key, said] of Object.entries(SHELL_RU)) {
     if (Object.hasOwn(messages, key)) assert.equal(said, messages[key], `ru "${key}"`);
+  }
+});
+
+test("Chinese covers the tour, drawer, sharing, media, model setup and update labels", () => {
+  for (const key of [
+    "Play your own world", "Join a friend's table", "Guide, settings and menu", "Next", "Done",
+    "Hosts", "Adventurer", "Help & guide", "Username", "Password", "Sign in", "Create account",
+    "Copy link", "Share on this Wi-Fi", "Share online", "Stop sharing", "Voices and music",
+    "Checking this machine", "Story model", "Add local image generation?", "Update available",
+  ]) {
+    assert.match(shellText(key, "zh"), /\p{Script=Han}/u, key);
+    assert.equal(shellText(key, "en"), key);
+  }
+  for (const [language] of APP_LANGUAGES) {
+    if (language === "zh" || language === "auto") continue;
+    for (const key of Object.keys(SHELL_ZH)) {
+      assert.doesNotMatch(shellText(key, language), /\p{Script=Han}/u, language + " " + key);
+    }
+  }
+});
+
+test("switching live updates marked labels, not a name, input value or checkbox", (t) => {
+  const storage = { getItem: () => "zh" };
+  const html = { lang: "zh" };
+  const field = { dataset: {}, value: "Settings", checked: true };
+  const name = { textContent: "Settings" };
+  const text = { dataset: {} };
+  const computed = { dataset: {} };
+  const button = { dataset: {}, setAttribute(key, value) { this[key] = value; } };
+  const title = { dataset: {} };
+  const nodes = {
+    "[data-shell-text]": [text],
+    "[data-shell-label]": [button],
+    "[data-shell-title]": [title],
+    "[data-shell-computed]": [computed],
+    "[data-shell-placeholder]": [field],
+  };
+  const root = { querySelectorAll: (selector) => nodes[selector] ?? [] };
+  const saved = { document: globalThis.document, window: globalThis.window };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.document = { documentElement: html };
+  globalThis.window = { localStorage: storage };
+  localizeShellText(text, "Next");
+  localizeShellComputed(computed, () => formatShellText("Continue as {username}", { username: name.textContent }));
+  localizeShellLabel(button, "Navigation", false);
+  localizeShellTitle(title, () => formatShellText("Version {version}", { version: "1.0" }));
+  localizeShellPlaceholder(field, "Your password");
+  for (const lang of ["zh", "en", "de", "fr", "es", "zh", "tr", "ru", "zh", "en"]) {
+    storage.getItem = () => lang;
+    syncShellLanguage(root);
+    assert.equal(text.textContent, shellText("Next", lang));
+    assert.equal(button["aria-label"], shellText("Navigation", lang));
+    assert.equal(button.title, undefined);
+    assert.equal(title.title, formatShellText("Version {version}", { version: "1.0" }, lang));
+    assert.equal(field.placeholder, shellText("Your password", lang));
+    assert.equal(computed.textContent, formatShellText("Continue as {username}", { username: "Settings" }, lang));
+    assert.equal(name.textContent, "Settings");
+    assert.equal(field.value, "Settings");
+    assert.equal(field.checked, true);
   }
 });

@@ -35,7 +35,7 @@ import type { CampaignRow, ContinuePick, HostGroup } from "../shared/home-view-l
 import type { HomeCampaign, HomeFeed, HomeHost, ServerSummary } from "../shared/types";
 import { hostClient } from "./api/host.js";
 import { footer, joinBanner, show, topbar } from "./chrome.js";
-import { badge, el, icon, iconButton, shellElement, spinner, statusDot } from "./dom.js";
+import { el, icon, iconButton, shellElement, spinner, statusDot } from "./dom.js";
 import type { IconName } from "./dom.js";
 import { renderLocalAi } from "./local-ai.js";
 import { playLocal, shareRow } from "./local.js";
@@ -292,9 +292,9 @@ function eyebrow(text: string): HTMLElement {
   return localizeShellText(el("span", "tt-eyebrow", text), text);
 }
 
-function chapter(text: string): HTMLElement {
+function chapter(text: string | (() => string)): HTMLElement {
   const line = el("p", "tt-chapter");
-  line.append(el("span", "tt-rule"), el("span", "tt-chapter-text", text), el("span", "tt-rule tt-rule-end"));
+  line.append(el("span", "tt-rule"), typeof text === "string" ? el("span", "tt-chapter-text", text) : localizeShellComputed(el("span", "tt-chapter-text"), text), el("span", "tt-rule tt-rule-end"));
   return line;
 }
 
@@ -357,8 +357,7 @@ function continueBlock(pick: ContinuePick): HTMLElement {
   const block = el("div", "tt-title-block");
   block.dataset.tour = "hero";
   block.append(reveal(eyebrow(titleEyebrow(campaign)), 140), reveal(goldTitle({ name: campaign.title }), 220));
-  const line = shellText(chapterLine(campaign, translate));
-  if (line) block.append(reveal(localizeShellComputed(chapter(line), () => shellText(chapterLine(campaign, translate))), 420));
+  if (chapterLine(campaign)) block.append(reveal(chapter(() => chapterLine(campaign, translate)), 420));
   const party = el("div", "tt-party");
   const faces = partyFaces(host, campaign);
   if (faces) party.append(faces);
@@ -412,24 +411,24 @@ function localBlock(host: HomeHost | null): HTMLElement {
         420,
       ),
     );
-    if (local.state === "starting") actions.append(spinner(), badge("Starting"));
+    if (local.state === "starting") actions.append(spinner(), shellElement("span", "badge", "Starting"));
     else actions.append(enterButton("Start playing", (btn) => void playLocal(btn)));
   } else if (host?.lastSeenAt && host.campaigns.length === 0) {
     // Known to be empty: the same words the world's home says.
     block.append(reveal(eyebrow("Your first tale"), 140), reveal(goldTitle("Every campaign starts with an empty table.", true), 220));
     block.append(reveal(shellElement("p", "tt-lede", "Create one and invite your friends, or join theirs with a room code below."), 420));
-    if (local.state === "starting") actions.append(spinner(), badge("Starting"));
+    if (local.state === "starting") actions.append(spinner(), shellElement("span", "badge", "Starting"));
     else actions.append(enterButton("Forge a new world", (btn) => void playLocal(btn, "/?new=1")));
   } else {
     block.append(reveal(eyebrow(`Your world on this ${device}`), 140), reveal(goldTitle(DEVICE, true), 220));
     const who = el("p", "tt-lede");
     if (local.username) {
-      who.append(document.createTextNode("Playing as "), el("strong", "", local.username), document.createTextNode("."));
+      who.append(shellElement("span", "", "Playing as "), el("strong", "", local.username), document.createTextNode("."));
     } else {
       localizeShellText(who, "Offline world ready.");
     }
     block.append(reveal(who, 420));
-    if (local.state === "starting") actions.append(spinner(), badge("Starting"));
+    if (local.state === "starting") actions.append(spinner(), shellElement("span", "badge", "Starting"));
     // Awake without a profile here (portal mode starts the world to serve a
     // friend's table, or the sign-in lapsed): the shell's own name or
     // sign-in screen comes first, as it always did.
@@ -463,7 +462,7 @@ function welcomeBlock(): HTMLElement {
     reveal(eyebrow("Gather your party"), 140),
     reveal(goldTitle("Every adventure starts with a table.", true), 220),
     reveal(
-      el(
+      shellElement(
         "p",
         "tt-lede",
         window.odm.scanInvite
@@ -512,7 +511,7 @@ function hostLine(primary: HomeHost, feed: HomeFeed): HTMLElement {
   if (next) {
     const change = shellElement("button", "tt-menu-host-change", "Change");
     change.type = "button";
-    change.title = `Open new tables, characters and workshops on ${hostName(next)} instead`;
+    localizeShellTitle(change, () => translate("Open new tables, characters and workshops on {host} instead", { host: hostName(next) }));
     change.addEventListener("click", () => {
       setPreferredHost(next.id);
       renderHome();
@@ -528,7 +527,7 @@ function hostLine(primary: HomeHost, feed: HomeFeed): HTMLElement {
 // for its first run); the shell's own doors follow.
 function menu(primary: HomeHost | null, feed: HomeFeed, focusJoin: () => void): HTMLElement {
   const nav = el("nav", "tt-menu");
-  nav.setAttribute("aria-label", "Main menu");
+  localizeShellLabel(nav, "Main menu", false);
   const items: MenuItem[] = [];
   const opensHere = Boolean(primary && !(primary.kind === "local" && state.local.firstRun));
   if (primary && opensHere) nav.append(reveal(hostLine(primary, feed), 760));
@@ -663,7 +662,7 @@ async function wakeFor(host: HomeHost): Promise<void> {
 async function deleteFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HTMLButtonElement): Promise<void> {
   if (
     !confirm(
-      `Delete "${campaign.title}" for everyone? All characters, messages, and story progress are lost. This cannot be undone.`,
+      translate('Delete "{title}" for everyone? All characters, messages, and story progress are lost. This cannot be undone.', { title: campaign.title }),
     )
   ) {
     return;
@@ -673,10 +672,10 @@ async function deleteFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HTMLB
   try {
     await wakeFor(host);
     const client = await hostClient(host.id);
-    if (!client) throw new Error(`Sign in to ${hostName(host)} again to delete "${campaign.title}".`);
+    if (!client) throw new Error(translate('Sign in to {host} again to delete "{title}".', { title: campaign.title, host: hostName(host) }));
     await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}`, { method: "DELETE" });
   } catch (error) {
-    slotError = error instanceof Error && error.message ? error.message : `Could not delete "${campaign.title}".`;
+    slotError = error instanceof Error && error.message ? error.message : translate('Could not delete "{title}".', { title: campaign.title });
   }
   await refreshFeed();
   if (state.screenName === "home") renderHome();
@@ -692,10 +691,10 @@ async function duplicateFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HT
   try {
     await wakeFor(host);
     const client = await hostClient(host.id);
-    if (!client) throw new Error(`Sign in to ${hostName(host)} again to copy "${campaign.title}".`);
+    if (!client) throw new Error(translate('Sign in to {host} again to copy "{title}".', { title: campaign.title, host: hostName(host) }));
     await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}/clone`, { method: "POST", body: {} });
   } catch (error) {
-    slotError = error instanceof Error && error.message ? error.message : `Could not make a copy of "${campaign.title}".`;
+    slotError = error instanceof Error && error.message ? error.message : translate('Could not make a copy of "{title}".', { title: campaign.title });
   }
   await refreshFeed();
   if (state.screenName === "home") renderHome();
@@ -730,7 +729,7 @@ function slot(group: HostGroup, row: CampaignRow): HTMLElement {
     });
   }
   door.append(localizeShellComputed(el("span", "tt-slot-meta"), () => slotMeta(campaign, translate) || hostName(host)));
-  door.title = translate("{title} on {host}", { title: campaign.title, host: hostName(host) });
+  localizeShellTitle(door, () => translate("{title} on {host}", { title: campaign.title, host: hostName(host) }));
   cell.append(door);
   // Beside the door, not inside it: a button cannot hold a button.
   const actions = el("span", "tt-slot-actions");
@@ -812,7 +811,7 @@ function refreshButton(): HTMLElement {
 // is deleted, the same as on the website's home.
 function slots(feed: HomeFeed, primary: HomeHost | null): HTMLElement {
   const section = el("section", "tt-slots");
-  section.setAttribute("aria-label", "Your tables");
+  localizeShellLabel(section, "Your tables", false);
   const head = el("div", "tt-slots-head");
   const groups = buildGroups(feed, { hideOffline: hideOffline(), deviceName: shellText(DEVICE), now: Date.now(), text: translate });
   const count = groups.reduce((total, group) => total + group.rows.length, 0);
@@ -839,7 +838,7 @@ function slots(feed: HomeFeed, primary: HomeHost | null): HTMLElement {
   }
   if (feed.hosts.some((host) => host.kind === "tunnel" && host.status === "offline")) {
     section.append(
-      el(
+      shellElement(
         "p",
         "tt-slots-note",
         "Tables hosted on another player's device only open while their app is online.",
@@ -857,23 +856,20 @@ function deviceBlock(localIsHero: boolean): HTMLElement | null {
   const local = state.local;
   if (local.state === "unavailable" || local.firstRun) return null;
   const panel = el("section", "tt-device tt-panel");
-  panel.setAttribute("aria-label", shellText(DEVICE));
+  localizeShellLabel(panel, DEVICE, false);
   panel.append(...brackets());
   const head = el("div", "tt-device-head");
   const text = el("div", "tt-device-text");
   text.append(shellElement("h2", "tt-below-eyebrow", `Your world on this ${isAndroid ? "device" : "computer"}`));
   text.append(localizeShellComputed(el("p", "tt-device-name"), () => local.username ? translate("Playing as {name}", { name: local.username }) : shellText(DEVICE)));
-  const detail =
-    local.state === "running"
-      ? local.serverVersion
-        ? translate("Your world is awake, server {version}.", { version: local.serverVersion })
-        : "Your world is awake."
-      : local.state === "starting"
-        ? "Waking your world..."
-        : local.state === "error"
-          ? local.error || "The offline world could not start."
-          : "Asleep until you open one of its tables. Friends can join once it is awake and shared.";
-  text.append(shellElement("p", "tt-below-lede", detail));
+  text.append(localizeShellComputed(el("p", "tt-below-lede"), () => {
+    if (local.state === "running") return local.serverVersion
+      ? translate("Your world is awake, server {version}.", { version: local.serverVersion })
+      : shellText("Your world is awake.");
+    if (local.state === "starting") return shellText("Waking your world...");
+    if (local.state === "error") return local.error || shellText("The offline world could not start.");
+    return shellText("Asleep until you open one of its tables. Friends can join once it is awake and shared.");
+  }));
   head.append(text);
   const actions = el("div", "tt-device-actions");
   if (local.state !== "starting") {
@@ -949,7 +945,7 @@ function joinPanel(): { panel: HTMLElement; focus: () => void } {
       sigil.classList.remove("tt-shake");
       void sigil.offsetWidth;
       sigil.classList.add("tt-shake");
-    });
+    }, shellText);
   });
   panel.append(form, error);
   const focus = (): void => {

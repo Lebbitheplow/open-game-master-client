@@ -12,7 +12,7 @@ import type { ReportSaveResult, ShellShareStatus } from "../shared/types.js";
 import type { NativeBoardApi } from "../shared/native-board.js";
 import type { SharedSource } from "../shared/share-in-logic.js";
 import { show } from "./chrome.js";
-import type { AppLanguageChoice } from "./shell-language.js";
+import { shellText, type AppLanguageChoice } from "./shell-language.js";
 import { el } from "./dom.js";
 import { renderHelp } from "./help.js";
 import { renderHome } from "./home.js";
@@ -114,9 +114,9 @@ function loadBundle(): Promise<GameModule> {
     script.src = "./game/game.js";
     script.addEventListener("load", () => {
       if (window.odmGame) resolve(window.odmGame as GameModule);
-      else reject(new Error("The game screens did not load."));
+      else reject(new Error(shellText("The game screens did not load.")));
     });
-    script.addEventListener("error", () => reject(new Error("The game screens did not load.")));
+    script.addEventListener("error", () => reject(new Error(shellText("The game screens did not load."))));
     document.head.append(script);
   });
   return bundle;
@@ -151,7 +151,7 @@ export async function mountDeviceSettings(root: HTMLElement): Promise<() => void
 
 export async function mountAppearance(root: HTMLElement): Promise<() => void> {
   const game = await loadBundle();
-  if (!game.mountAppearance) throw new Error("This build has no theme picker");
+  if (!game.mountAppearance) throw new Error(shellText("This build has no theme picker"));
   root.replaceChildren();
   return game.mountAppearance(root);
 }

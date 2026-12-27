@@ -1,3 +1,4 @@
+import { formatCopy } from "./format-copy.js";
 import type { HomeCampaign, HomeFeed, HomeHost, SharedBatch } from "./types";
 
 // "Share to Open Game Master": a GM records a session with the phone's own
@@ -106,10 +107,10 @@ export function sizeWords(bytes: number): string {
 }
 
 // The sheet's heading for what was shared.
-export function shareHeading(batch: Pick<SharedBatch, "files">): string {
+export function shareHeading(batch: Pick<SharedBatch, "files">, format = formatCopy): string {
   const count = batch.files.length;
-  if (count === 1 && /\.zip$/i.test(batch.files[0]?.name ?? "")) return "Bring these tracks into a campaign";
-  return count === 1 ? "Bring this recording into a campaign" : `Bring these ${count} recordings into a campaign`;
+  if (count === 1 && /\.zip$/i.test(batch.files[0]?.name ?? "")) return format("Bring these tracks into a campaign", {});
+  return format(count === 1 ? "Bring this recording into a campaign" : "Bring these {count} recordings into a campaign", { count });
 }
 
 // The line under the files: what happens to them.
@@ -120,16 +121,16 @@ export function shareExplainer(batch: Pick<SharedBatch, "files">): string {
   return "It comes in as a session: written down on the server, then the campaign's story is written from it.";
 }
 
-export function troubleWords(trouble: ShareHostTrouble): string {
+export function troubleWords(trouble: ShareHostTrouble, format = formatCopy): string {
   switch (trouble.trouble) {
     case "signIn":
-      return `Sign in to ${trouble.hostName} to bring it in there.`;
+      return format("Sign in to {host} to bring it in there.", { host: trouble.hostName });
     case "tooOld":
-      return `${trouble.hostName} runs an older Open Game Master that cannot take recordings yet.`;
+      return format("{host} runs an older Open Game Master that cannot take recordings yet.", { host: trouble.hostName });
     case "asleep":
-      return `${trouble.hostName} is asleep. Open it once, then share again.`;
+      return format("{host} is asleep. Open it once, then share again.", { host: trouble.hostName });
     default:
-      return `${trouble.hostName} is not answering right now.`;
+      return format("{host} is not answering right now.", { host: trouble.hostName });
   }
 }
 
@@ -224,6 +225,6 @@ export function unreadableFile(batch: Pick<SharedBatch, "files">): string {
   return batch.files.find((file) => !READABLE.test(file.name))?.name ?? "";
 }
 
-export function unreadableWords(name: string): string {
-  return `${name} is in a format Open Game Master cannot read. Set the recorder to save MP3 or M4A, or share an MP3, M4A, WAV, OGG, OPUS, WEBM or FLAC file.`;
+export function unreadableWords(name: string, format = formatCopy): string {
+  return format("{name} is in a format Open Game Master cannot read. Set the recorder to save MP3 or M4A, or share an MP3, M4A, WAV, OGG, OPUS, WEBM or FLAC file.", { name });
 }

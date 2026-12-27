@@ -1,3 +1,4 @@
+import { formatCopy } from "./format-copy";
 // Narration and the sound library for the device world, set from the app's
 // Settings, the same in both shells. Both used to live only in the world's
 // own admin page (Admin > Speech, Admin > Sound library), so a player had to
@@ -75,16 +76,16 @@ function kokoroAnswers(status: NarrationStatus): boolean {
 }
 
 // The card's one line about what reads the story aloud now.
-export function narrationSummary(status: NarrationStatus): string {
+export function narrationSummary(status: NarrationStatus, format = formatCopy): string {
   switch (narrationInEffect(status)) {
     case "openai":
       return status.keySaved
         ? "OpenAI's voices read the story aloud, on your key."
         : "Set to OpenAI's voices, but this world holds no OpenAI key yet, so nothing is read aloud. Add one in Story AI.";
     case "kokoro":
-      if (kokoroAnswers(status)) return `Kokoro reads the story aloud, free, from ${hostOf(status.found)}.`;
+      if (kokoroAnswers(status)) return format("Kokoro reads the story aloud, free, from {host}.", { host: hostOf(status.found) });
       if (status.kokoroUrl && !status.found) {
-        return `Kokoro at ${hostOf(status.kokoroUrl)} reads the story aloud whenever it is running there.`;
+        return format("Kokoro at {host} reads the story aloud whenever it is running there.", { host: hostOf(status.kokoroUrl) });
       }
       return "Set to Kokoro, but nothing answers at its usual address on this computer, so nothing is read aloud until it runs.";
     case "off":
@@ -245,20 +246,20 @@ export function soundLibraryOffer(status: SoundLibraryStatus): "download" | "ret
   return "again";
 }
 
-export function soundLibrarySummary(status: SoundLibraryStatus): string {
+export function soundLibrarySummary(status: SoundLibraryStatus, format = formatCopy): string {
   if (status.status === "installing") {
-    return `Downloading the sound library: ${Math.round(status.progress * 100)}%.`;
+    return format("Downloading the sound library: {progress}%.", { progress: Math.round(status.progress * 100) });
   }
   if (status.status === "error") {
-    return `The download failed: ${status.error || "no reason given"}.`;
+    return format("The download failed: {error}.", { error: status.error || format("no reason given", {}) });
   }
   if (soundLibraryComplete(status)) {
-    return `Installed: all ${status.total} rooms, music and sounds play at your tables.`;
+    return format("Installed: all {total} rooms, music and sounds play at your tables.", { total: status.total });
   }
   if (status.installed > 0) {
-    return `Installed: ${status.installed} of the ${status.total} rooms, music and sounds have audio and play at your tables.`;
+    return format("Installed: {installed} of the {total} rooms, music and sounds have audio and play at your tables.", { installed: status.installed, total: status.total });
   }
-  return `Not downloaded. The rooms, music and one-shot sounds every table can play: about ${SOUND_PACK_MB} MB, kept across updates.`;
+  return format("Not downloaded. The rooms, music and one-shot sounds every table can play: about {size} MB, kept across updates.", { size: SOUND_PACK_MB });
 }
 
 export async function soundLibrary(install: boolean, world: WorldAdmin): Promise<SoundLibraryStatus> {

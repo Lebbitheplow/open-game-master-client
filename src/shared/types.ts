@@ -166,7 +166,15 @@ export interface SavedAi {
   utilityFast?: boolean;
   // What the device world uses now, in words, for the top of Story AI
   // (currentAiSummary in ai-setup.ts). Older shells ignore it.
-  summary?: { story: string; pictures: string; narration: string };
+  summary?: {
+    story: string;
+    pictures: string;
+    narration: string;
+    // Keep the English summaries for existing consumers, and the display
+    // parts for the shell to interpolate after a live language change.
+    storyLine?: { key: string; values: Record<string, string> };
+    pictureLine?: { key: string; values: Record<string, string> };
+  };
 }
 
 // firstSetup: the shell just auto-provisioned the local profile, so the

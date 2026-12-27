@@ -47,7 +47,7 @@ export const state = {
   appInfo: null as AppInfo | null,
   updateStatus: null as UpdateStatus | null,
   // One-line update state shown in the footer instead of the version.
-  updateNote: "",
+  updateNote: "" as string | (() => string),
   // The last campaign feed, cached or fresh; null until the first answer.
   feed: null as HomeFeed | null,
   feedRefreshing: false,

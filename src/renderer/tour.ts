@@ -242,7 +242,7 @@ export function startTour(id: string, steps: readonly TourStep[]): void {
   const dim = el("div", "tour-dim");
   const card = el("div", "tour-card panel ornate grain");
   card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "Guided tour");
+  localizeShellLabel(card, "Guided tour", false);
   document.body.append(scrim, spot, dim, card);
   active = {
     id,
