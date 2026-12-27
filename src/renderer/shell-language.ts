@@ -2052,6 +2052,18 @@ export function currentShellLanguage(): AppLanguage {
   return appLanguage(readAppLanguageChoice(), document.documentElement.lang);
 }
 
+// A host's own message is literal. An app fallback stays a function until
+// paint so a language switch can update it while an error is still visible.
+export type ShellMessage = string | (() => string);
+
+export function messageText(message: ShellMessage): string {
+  return typeof message === "function" ? message() : message;
+}
+
+export function shellFailure(key: string) {
+  return { ok: false as const, error: () => shellText(key) };
+}
+
 export function shellText(key: string, language = currentShellLanguage()): string {
   if (language === "zh" || language === "tr" || language === "ru") {
     const catalog = language === "tr" ? SHELL_TR : language === "ru" ? SHELL_RU : SHELL_ZH;

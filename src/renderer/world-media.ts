@@ -10,7 +10,7 @@ import { shellButton as button, chip, copyText, el, shellInput, shellElement, sp
 import type { IconName } from "./dom.js";
 import { renderLocalAi, startGuidedSetup } from "./local-ai.js";
 import { row, section } from "./settings.js";
-import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, shellText } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellFailure, shellText, type ShellMessage } from "./shell-language.js";
 import { isAndroid, state } from "./state.js";
 import {
   SOUND_PACK_MB,
@@ -42,7 +42,7 @@ type Note =
   | { kind: "none" }
   | { kind: "working"; text: string }
   | { kind: "done"; text: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: ShellMessage };
 
 const media: {
   narration: NarrationStatus | null;
@@ -50,8 +50,8 @@ const media: {
   // Asked once per visit; a failed ask says why in place of the status.
   narrationAsked: boolean;
   libraryAsked: boolean;
-  narrationError: string;
-  libraryError: string;
+  narrationError: ShellMessage;
+  libraryError: ShellMessage;
   // A download asked for and not yet answered.
   libraryStarting: boolean;
   busy: boolean;
@@ -106,12 +106,14 @@ function setNote(note: Note): void {
   media.repaint?.();
 }
 
+const noAnswer = () => shellFailure("Your world did not answer.");
+
 function askNarration(): void {
   const ask = window.odm.localNarration;
   if (!ask) return;
   media.narrationAsked = true;
   void ask()
-    .catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }))
+    .catch(noAnswer)
     .then((result) => {
       if (result.ok) {
         media.narration = result.narration;
@@ -123,7 +125,7 @@ function askNarration(): void {
     });
 }
 
-function applyLibrary(result: Awaited<ReturnType<NonNullable<typeof window.odm.localSoundLibrary>>>): void {
+function applyLibrary(result: Awaited<ReturnType<NonNullable<typeof window.odm.localSoundLibrary>>> | ReturnType<typeof noAnswer>): void {
   media.libraryStarting = false;
   if (result.ok) {
     media.library = result.library;
@@ -148,7 +150,7 @@ function askLibrary(install: boolean): void {
   media.libraryAsked = true;
   if (install) media.libraryStarting = true;
   void ask(install)
-    .catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }))
+    .catch(noAnswer)
     .then(applyLibrary);
 }
 
@@ -157,7 +159,7 @@ async function choose(choice: NarrationChoice): Promise<void> {
   if (!save || media.busy) return;
   media.busy = true;
   setNote({ kind: "working", text: "Saving..." });
-  const result = await save(choice).catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }));
+  const result = await save(choice).catch(noAnswer);
   media.busy = false;
   if (!result.ok) {
     setNote({ kind: "error", message: result.error });
@@ -184,10 +186,11 @@ async function hearSample(): Promise<void> {
   if (!ask || media.busy) return;
   media.busy = true;
   setNote({ kind: "working", text: "Asking for a sample. The first one can take a few seconds." });
-  const result = await ask().catch(() => ({ ok: false as const, error: shellText("Your world did not answer.") }));
+  const result = await ask().catch(noAnswer);
   media.busy = false;
   if (!result.ok) {
-    setNote({ kind: "error", message: result.error });
+    const { error } = result;
+    setNote({ kind: "error", message: error === "The sample did not come back." ? () => shellText(error) : error });
     return;
   }
   stopSample();
@@ -200,7 +203,7 @@ async function hearSample(): Promise<void> {
     if (sample !== playing) return;
     const unheard = sampleUnheard(error);
     stopSample();
-    if (unheard) setNote({ kind: "error", message: unheard });
+    if (unheard) setNote({ kind: "error", message: () => shellText(unheard) });
     return;
   }
   if (sample !== playing) return;
@@ -219,7 +222,7 @@ function noteNodes(note: Note): HTMLElement[] {
     case "done":
       return [shellElement("p", "hint", note.text)];
     case "error":
-      return [shellElement("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => messageText(note.message))];
   }
 }
 
@@ -363,7 +366,7 @@ export function worldMediaSection(setup = false): HTMLElement | null {
     const narration = media.narration;
     localizeShellComputed(narrationLine, () => narration
       ? shellText(narrationSummary(narration, formatShellText))
-      : media.narrationError || shellText("Asking your world what reads its story aloud..."));
+      : messageText(media.narrationError) || shellText("Asking your world what reads its story aloud..."));
     const effect = narration ? narrationInEffect(narration) : "";
     for (const [id, choice] of [["openai", openai], ["kokoro", kokoro], ["off", off]] as const) {
       choice.btn.setAttribute("aria-checked", String(effect === id));
@@ -386,7 +389,7 @@ export function worldMediaSection(setup = false): HTMLElement | null {
     const library = media.library;
     localizeShellComputed(libraryLine, () => library
       ? soundLibrarySummary(library, formatShellText)
-      : media.libraryError || shellText("Asking your world about its sound library..."));
+      : messageText(media.libraryError) || shellText("Asking your world about its sound library..."));
     const installing = library?.status === "installing";
     bar.hidden = !installing;
     fill.style.width = `${Math.max(3, Math.round((library?.progress ?? 0) * 100))}%`;

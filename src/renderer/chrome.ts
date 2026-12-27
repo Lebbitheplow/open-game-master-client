@@ -7,7 +7,7 @@ import type { UpdateStatus } from "../shared/types";
 import { brandMark, chip, el, icon, iconButton, spinner } from "./dom.js";
 import { renderDrawer, toggleDrawer } from "./drawer.js";
 import { setAppLanguage, unmountGame } from "./game-screen.js";
-import { APP_LANGUAGES, appLanguage, formatShellText, isAppLanguageChoice, localizeShellComputed, localizeShellLabel, localizeShellText, readAppLanguageChoice, shellText, syncShellLanguage } from "./shell-language.js";
+import { APP_LANGUAGES, appLanguage, formatShellText, isAppLanguageChoice, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, readAppLanguageChoice, shellText, syncShellLanguage } from "./shell-language.js";
 import { showShellToast } from "./toast.js";
 import { languageFlag } from "./flags.js";
 import { renderHelp } from "./help.js";
@@ -407,7 +407,7 @@ function rerenderHome(): void {
 // Keep the update message in the current language when switching without
 // restarting the check, download or install.
 export function updateMessage(): string {
-  return typeof state.updateNote === "function" ? state.updateNote() : state.updateNote;
+  return messageText(state.updateNote);
 }
 
 // One line for the footer once a check has answered.
@@ -499,10 +499,8 @@ export function showUpdatePopup(update: UpdateStatus): void {
   };
   card.append(
     shellElement("p", "eyebrow", "Update available"),
-    el("h2", "", formatShellText("Version {version}", { version: update.latest })),
-    el(
-      "p",
-      "sub",
+    localizeShellComputed(el("h2"), () => formatShellText("Version {version}", { version: update.latest })),
+    localizeShellComputed(el("p", "sub"), () =>
       canInstall
         ? formatShellText("You are on {current}. Hosts on a newer version may not open in an older app, so it is worth taking now.", { current: update.current })
         : formatShellText("You are on {current}. {instruction}", { current: update.current, instruction: shellText(update.instruction) }),

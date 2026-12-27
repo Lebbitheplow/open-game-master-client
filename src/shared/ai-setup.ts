@@ -204,7 +204,7 @@ function hostOf(url: unknown): string {
 // story, what paints, what reads it aloud ("narration" is only ever the
 // reading aloud, as in the server's own Help). Shown before any change is offered, so
 // Story AI starts from what is set rather than a blank question.
-export function currentAiSummary(body: unknown): SavedAi["summary"] | null {
+export function currentAiSummary(body: unknown, options?: { includeMessageKeys?: boolean }): SavedAi["summary"] | null {
   const config = (body as {
     config?: {
       text?: Record<string, unknown>;
@@ -256,8 +256,8 @@ export function currentAiSummary(body: unknown): SavedAi["summary"] | null {
     story: formatCopy(storyLine.key, storyLine.values),
     pictures: formatCopy(pictureLine.key, pictureLine.values),
     narration,
-    storyLine,
-    pictureLine,
+    // Only the live shell needs the pieces. Keep the plain summary's shape for other readers.
+    ...(options?.includeMessageKeys ? { storyLine, pictureLine } : {}),
   };
 }
 

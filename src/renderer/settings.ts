@@ -23,7 +23,7 @@ import { offlineToggle, openOnPrimaryHost, renderHome } from "./home.js";
 import { GUIDE_URL, renderHelp } from "./help.js";
 import { openLocal, shareRow } from "./local.js";
 import { renderLocalAi } from "./local-ai.js";
-import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, shellText } from "./shell-language.js";
+import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellText, type ShellMessage } from "./shell-language.js";
 import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
 import { PAD_LEGEND, deckStatusLine, type DeckChoice } from "../shared/deck.js";
 import { describePreview, formatBytes, type WorldPreview } from "../shared/world-transfer.js";
@@ -547,7 +547,7 @@ type TroubleNote =
   | { kind: "none" }
   | { kind: "working"; what: string }
   | { kind: "done"; text: string | (() => string) }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: ShellMessage }
   // The reset's question, with the typed word that answers it.
   | { kind: "reset-confirm" };
 
@@ -576,7 +576,7 @@ function troubleNote(note: TroubleNote): HTMLElement[] {
     case "done":
       return [typeof note.text === "string" ? shellElement("p", "hint", note.text) : localizeShellComputed(el("p", "hint"), note.text)];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => messageText(note.message))];
     case "reset-confirm": {
       const [label, field] = input("", "text");
       label.prepend(localizeShellComputed(el("span"), () => formatShellText("Type {phrase} to confirm", { phrase: RESET_PHRASE })));
@@ -670,7 +670,7 @@ async function copySummary(): Promise<void> {
   setTrouble(
     copied
       ? { kind: "done", text: "Copied. Paste it into your bug report." }
-      : { kind: "error", message: shellText("The summary could not be copied.") },
+      : { kind: "error", message: () => shellText("The summary could not be copied.") },
   );
 }
 

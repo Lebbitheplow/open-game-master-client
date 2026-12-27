@@ -496,13 +496,13 @@ export function createLocalWorld(deps: LocalWorldDeps) {
 
   // What the OpenAI form shows as already saved on this device. Never
   // throws: a world that is not up yet simply has nothing saved to show.
-  async function aiSaved(): Promise<SavedAi> {
+  async function aiSaved(options?: { includeMessageKeys?: boolean }): Promise<SavedAi> {
     try {
       const origin = await start();
       const profile = await liveToken(origin);
       if (!profile) return NO_SAVED_AI;
       const settings = await deps.getAdminSettings(origin, profile.token);
-      const summary = currentAiSummary(settings);
+      const summary = currentAiSummary(settings, options);
       return summary ? { ...savedAiFrom(settings), summary } : savedAiFrom(settings);
     } catch {
       return NO_SAVED_AI;

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
   APP_LANGUAGES, SHELL_LABELS, SHELL_RU, SHELL_TR, SHELL_ZH, SHELL_ZH_SHARED, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
-  localizeShellComputed, localizeShellLabel, localizeShellPlaceholder, localizeShellText, localizeShellTitle, syncShellLanguage,
+  localizeShellComputed, localizeShellLabel, localizeShellPlaceholder, localizeShellText, localizeShellTitle, messageText, shellFailure, syncShellLanguage,
 } from "../src/renderer/shell-language.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -204,6 +204,30 @@ test("Chinese covers the tour, drawer, sharing, media, model setup and update la
     for (const key of Object.keys(SHELL_ZH)) {
       assert.doesNotMatch(shellText(key, language), /\p{Script=Han}/u, language + " " + key);
     }
+  }
+});
+
+test("a failed request follows live language changes while host errors stay literal", (t) => {
+  let lang = "zh";
+  const saved = { document: globalThis.document, window: globalThis.window };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.document = { documentElement: { lang: "pt-BR" } };
+  globalThis.window = { localStorage: { getItem: () => lang } };
+  const keys = ["Your world did not answer.", "The app could not reach Steam's files.", "The summary could not be copied."];
+  const messages = keys.map((key) => shellFailure(key).error);
+  // Even if the server returned a sentence identical to a shell key, it owns its wording.
+  messages.push(keys[0]);
+  const rows = messages.map((message) => localizeShellComputed({ dataset: {} }, () => messageText(message)));
+  const root = { querySelectorAll: (selector) => selector === "[data-shell-computed]" ? rows : [] };
+  for (lang of ["zh", "en", "de", "es", "fr", "zh", "ru", "tr", "zh", "auto"]) {
+    syncShellLanguage(root);
+    keys.forEach((key, i) => assert.equal(rows[i].textContent, shellText(key, lang === "auto" ? "en" : lang)));
+    assert.equal(rows.at(-1).textContent, keys[0]);
   }
 });
 

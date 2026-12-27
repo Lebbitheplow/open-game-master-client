@@ -114,7 +114,7 @@ export function resumeShareIfWaiting(): void {
 }
 
 function hostTitle(host: HomeHost): string {
-  if (host.kind === "local") return shellText(DEVICE);
+  if (host.kind === "local") return DEVICE;
   try {
     return host.name || new URL(host.origin).host;
   } catch {
@@ -254,11 +254,11 @@ function choiceButton(choice: ShareChoice): HTMLButtonElement {
   }
   const words = el("span", "share-in-words");
   words.append(el("span", "share-in-title", choice.title));
-  const line = () => choice.canTranscribe
-    ? choice.last
-      ? formatShellText("{host} · last time", { host: choice.hostName })
-      : choice.hostName
-    : formatShellText("{host} · cannot turn speech into text yet: an admin installs it under Admin > Speech", { host: choice.hostName });
+  const line = () => {
+    const name = host?.kind === "local" ? shellText(DEVICE) : choice.hostName;
+    if (!choice.canTranscribe) return formatShellText("{host} · cannot turn speech into text yet: an admin installs it under Admin > Speech", { host: name });
+    return choice.last ? formatShellText("{host} · last time", { host: name }) : name;
+  };
   words.append(localizeShellComputed(el("span", "share-in-host"), line));
   btn.append(thumb, words);
   if (choice.canTranscribe) btn.append(icon("upload"));
@@ -268,9 +268,14 @@ function choiceButton(choice: ShareChoice): HTMLButtonElement {
 
 function paint(body: HTMLElement, shared: SharedBatch, result: { view: ShareView; hostCount: number } | null): void {
   body.replaceChildren();
-  const problem = batchProblem(shared) || (shared.state === "ready" ? (unreadableFile(shared) ? unreadableWords(unreadableFile(shared), formatShellText) : "") : "");
+  const problem = batchProblem(shared);
   if (problem) {
-    body.append(el("p", "share-in-problem", shared.error ? problem : shellText(problem)));
+    body.append(shared.error ? el("p", "share-in-problem", problem) : shellElement("p", "share-in-problem", problem));
+    return;
+  }
+  const unreadable = shared.state === "ready" && unreadableFile(shared);
+  if (unreadable) {
+    body.append(localizeShellComputed(el("p", "share-in-problem"), () => unreadableWords(unreadable, formatShellText)));
     return;
   }
   if (shared.tooMany) body.append(shellElement("p", "share-in-note", "Only the first 16 came in: a session has at most 16 tracks."));
@@ -296,7 +301,10 @@ function paint(body: HTMLElement, shared: SharedBatch, result: { view: ShareView
   }
   for (const trouble of view.troubles) {
     const row = el("div", "share-in-trouble");
-    row.append(localizeShellComputed(el("p"), () => troubleWords(trouble, formatShellText)));
+    const local = state.feed?.hosts.find((host) => host.id === trouble.hostId)?.kind === "local";
+    row.append(localizeShellComputed(el("p"), () =>
+      troubleWords(local ? { ...trouble, hostName: shellText(DEVICE) } : trouble, formatShellText),
+    ));
     if (trouble.trouble === "signIn") {
       const server = state.servers.find((entry) => entry.id === trouble.hostId);
       if (server) {

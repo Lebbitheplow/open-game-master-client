@@ -639,7 +639,7 @@ function recapPanel(pick: ContinuePick): HTMLElement {
 
 // What the last Delete or Duplicate from a slot answered when it failed,
 // shown above the slots until the next one is tried.
-let slotError = "";
+let slotError: (() => string) | null = null;
 
 // The device world asleep, with an owner: it wakes when one of its tables
 // or a slot action needs it, so its kept list counts like a live one.
@@ -668,14 +668,14 @@ async function deleteFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HTMLB
     return;
   }
   btn.disabled = true;
-  slotError = "";
+  slotError = null;
   try {
     await wakeFor(host);
     const client = await hostClient(host.id);
-    if (!client) throw new Error(translate('Sign in to {host} again to delete "{title}".', { title: campaign.title, host: hostName(host) }));
-    await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}`, { method: "DELETE" });
+    if (!client) slotError = () => translate('Sign in to {host} again to delete "{title}".', { title: campaign.title, host: hostName(host) });
+    else await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}`, { method: "DELETE" });
   } catch (error) {
-    slotError = error instanceof Error && error.message ? error.message : translate('Could not delete "{title}".', { title: campaign.title });
+    slotError = () => error instanceof Error && error.message ? error.message : translate('Could not delete "{title}".', { title: campaign.title });
   }
   await refreshFeed();
   if (state.screenName === "home") renderHome();
@@ -687,14 +687,14 @@ async function deleteFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HTMLB
 // not shown in the app.
 async function duplicateFromSlot(host: HomeHost, campaign: HomeCampaign, btn: HTMLButtonElement): Promise<void> {
   btn.disabled = true;
-  slotError = "";
+  slotError = null;
   try {
     await wakeFor(host);
     const client = await hostClient(host.id);
-    if (!client) throw new Error(translate('Sign in to {host} again to copy "{title}".', { title: campaign.title, host: hostName(host) }));
-    await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}/clone`, { method: "POST", body: {} });
+    if (!client) slotError = () => translate('Sign in to {host} again to copy "{title}".', { title: campaign.title, host: hostName(host) });
+    else await client.json(`/api/campaigns/${encodeURIComponent(campaign.id)}/clone`, { method: "POST", body: {} });
   } catch (error) {
-    slotError = error instanceof Error && error.message ? error.message : translate('Could not make a copy of "{title}".', { title: campaign.title });
+    slotError = () => error instanceof Error && error.message ? error.message : translate('Could not make a copy of "{title}".', { title: campaign.title });
   }
   await refreshFeed();
   if (state.screenName === "home") renderHome();
@@ -820,7 +820,7 @@ function slots(feed: HomeFeed, primary: HomeHost | null): HTMLElement {
   controls.append(offlineToggle(), refreshButton());
   head.append(controls);
   section.append(head);
-  if (slotError) section.append(el("p", "tt-error tt-shake tt-slots-error", slotError));
+  if (slotError) section.append(localizeShellComputed(el("p", "tt-error tt-shake tt-slots-error"), slotError));
   let drawn = 0;
   for (const group of groups) {
     const node = slotGroup(group, primary);

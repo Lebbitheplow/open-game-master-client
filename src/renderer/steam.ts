@@ -5,7 +5,7 @@
 // the world. The same add is offered once in a popup at first launch on a
 // Steam Deck in Desktop Mode.
 import { isUpdatePopupOpen } from "./chrome.js";
-import { formatShellText, localizeShellComputed, localizeShellLabel, shellText } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, messageText, shellFailure, shellText, type ShellMessage } from "./shell-language.js";
 import { shellButton as button, el, shellElement, spinner } from "./dom.js";
 import { isDrawerOpen } from "./drawer.js";
 import { isGameShowing } from "./game-screen.js";
@@ -18,7 +18,7 @@ type SteamNote =
   | { kind: "working"; restarting: boolean }
   | { kind: "confirm" }
   | { kind: "done"; text: () => string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: ShellMessage };
 
 const steam: {
   note: SteamNote;
@@ -56,9 +56,7 @@ async function add(restart: boolean): Promise<void> {
   const ask = window.odm.addToSteam;
   if (!ask || steam.note.kind === "working") return;
   setNote({ kind: "working", restarting: restart });
-  const result = await ask(restart).catch(
-    (): SteamAddResult => ({ ok: false, error: shellText("The app could not reach Steam's files.") }),
-  );
+  const result = await ask(restart).catch(() => shellFailure("The app could not reach Steam's files."));
   if (!result.ok) setNote({ kind: "error", message: result.error });
   else if (result.state === "needs-restart") setNote({ kind: "confirm" });
   else setNote({ kind: "done", text: () => doneText(result) });
@@ -89,7 +87,7 @@ function noteNodes(note: SteamNote, inline = true): HTMLElement[] {
     case "done":
       return [localizeShellComputed(el("p", "hint"), note.text)];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => messageText(note.message))];
   }
 }
 

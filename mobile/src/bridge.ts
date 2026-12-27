@@ -1917,7 +1917,7 @@ const bridge: OdmBridge = {
       password: String(input?.password ?? ""),
     }),
   localConfigureAi: (setup) => localWorld.configureAi(setup),
-  localAiSaved: () => localWorld.aiSaved(),
+  localAiSaved: () => localWorld.aiSaved({ includeMessageKeys: true }),
   localAiModels: (apiKey, baseUrl) => localWorld.aiModels(String(apiKey ?? ""), typeof baseUrl === "string" ? baseUrl : undefined),
   localNarration: () => localWorld.narration(),
   localSetNarration: (choice) => localWorld.setNarration(choice),
