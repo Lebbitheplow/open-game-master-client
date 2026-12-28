@@ -100,6 +100,7 @@ test("a saved key is kept only at the address it was saved for", () => {
 test("a pasted key moves the pick only away from a provider whose keys say whose they are", () => {
   assert.equal(keySwitch("openai", "sk-or-v1-abcdef0123456789abcdef"), "openrouter");
   assert.equal(keySwitch("openrouter", "sk-proj-abcdefghijklmnop0123"), "openai");
+  assert.equal(keySwitch("openai", "sk-tr-v1-abcdef0123456789abcdef"), "trustedrouter");
   assert.equal(keySwitch("openai", "gsk_abcdefghijklmnop0123"), "groq");
   assert.equal(keySwitch("openai", "sk-proj-abcdefghijklmnop0123"), null);
   assert.equal(keySwitch("deepseek", "sk-abcdefghijklmnopqrstu"), null, "a DeepSeek key looks like OpenAI's: the pick stands");
