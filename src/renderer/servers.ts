@@ -392,7 +392,16 @@ export function renderAuth(
   form.append(error, submit);
   // The new sign-in's tables are asked for at once: the home otherwise
   // showed this host offline until the next refresh came round.
-  const landed = async (): Promise<void> => {
+  const landed = async (server: ServerSummary): Promise<void> => {
+    if (window.odm.prepareRemote) {
+      // Desktop: into the server, in the app's own screens, at the table the
+      // room code names when there is one.
+      await refresh();
+      void refreshFeed();
+      await connectServer(server, submit);
+      return;
+    }
+    // Android's bridge has opened the server itself.
     state.joinIntent = null;
     await refresh();
     renderHome();
@@ -421,7 +430,7 @@ export function renderAuth(
           });
     void call.then(async (result) => {
       submit.disabled = false;
-      if (result.ok) await landed();
+      if (result.ok) await landed(result.server);
       else error.textContent = result.error;
     });
   });
@@ -440,7 +449,7 @@ export function renderAuth(
           .discordLogin({ origin: probe.origin, joinCode: state.joinIntent?.code })
           .then(async (result) => {
             btn.disabled = false;
-            if (result.ok) await landed();
+            if (result.ok) await landed(result.server);
             else error.textContent = result.error;
           });
       },

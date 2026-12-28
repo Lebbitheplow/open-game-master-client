@@ -630,8 +630,10 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     return { ok: true };
   };
 
-  // Shared tail of login and register: remember the server, hand the session
-  // to the web UI's partition, and show it.
+  // Shared tail of login, register and Discord sign-in: remember the server.
+  // The page opens it (src/renderer/servers.ts), in the app's own screens.
+  // Opening it from here put the web view over those screens after every
+  // sign-in, and a controller only works in the app's own page.
   const adoptGrant = async (
     origin: string,
     grant: TokenGrant,
@@ -663,7 +665,7 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       ...(secret ? { secret } : {}),
       ...(typedPassword !== undefined ? { typedPassword } : {}),
     });
-    await attachRemote(entry, grant.token, joinCode);
+    if (joinCode) store.rememberJoinCode(entry.id, joinCode);
     return { ok: true, server: summaryOf(entry) };
   };
 
@@ -694,8 +696,12 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       }
     }
     if (known) {
-      const result = await connectRemote(known.id, link.code);
-      if (result.ok) return;
+      const prepared = await prepareRemote(known.id);
+      if (prepared.ok) {
+        win.showManager();
+        win.sendEvent({ kind: "open-server", serverId: known.id, code: link.code });
+        return;
+      }
     }
     win.showManager();
     win.sendEvent({

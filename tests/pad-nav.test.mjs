@@ -3,7 +3,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { PAD_INDEX, PadReader } from "../dist/shared/pad-input.js";
-import { navScore, ownArrowKey, pickFirst, pickNext } from "../dist/shared/spatial-nav.js";
+import { holdsHighlight, navScore, ownArrowKey, pickFirst, pickNext } from "../dist/shared/spatial-nav.js";
 
 const box = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height });
 
@@ -276,3 +276,19 @@ for (const [label, pointerType, gameMode, opens] of [
     assert.deepEqual(fields, opens ? [box] : []);
   });
 }
+
+test("only what is open over the page holds the highlight", () => {
+  const facts = (role, rest = {}) => ({ role, position: "static", covers: false, expanded: false, ...rest });
+  // Menus always; a list its trigger opened, or one drawn over the page.
+  assert.equal(holdsHighlight(facts("menu")), true);
+  assert.equal(holdsHighlight(facts("listbox", { expanded: true })), true);
+  assert.equal(holdsHighlight(facts("listbox", { position: "absolute" })), true);
+  // The safety pause and a handout shown to the whole table.
+  assert.equal(holdsHighlight(facts("alertdialog", { position: "fixed" })), true);
+  assert.equal(holdsHighlight(facts("dialog", { position: "fixed", covers: true })), true);
+  // The Workshop's list of entries, its "someone else is editing" notice and
+  // the voice panel are parts of the page: the highlight walks past them.
+  assert.equal(holdsHighlight(facts("listbox")), false);
+  assert.equal(holdsHighlight(facts("alertdialog")), false);
+  assert.equal(holdsHighlight(facts("dialog", { position: "fixed" })), false);
+});

@@ -580,6 +580,9 @@ export class ShellWindow {
     if (!this.win || !this.view) return;
     this.win.contentView.removeChildView(this.view);
     this.view.webContents.close();
+    // The view took the keyboard focus and nothing gives it back: without it
+    // the app's own page draws no controller highlight and hears no key.
+    if (this.win.isFocused()) this.win.webContents.focus();
     this.view = null;
     this.currentOrigin = "";
     this.portalHost = "";

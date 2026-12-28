@@ -68,7 +68,8 @@ test("portal logout revokes the remote session and preserves the local session",
   win.win = {
     contentView: { addChildView() {}, removeChildView() {} },
     getContentSize: () => [1280, 800],
-    webContents: { send() {} },
+    isFocused: () => true,
+    webContents: { send() {}, focus() {} },
   };
   win.onSessionRevoked((origin) => tokens.delete(origin));
   win.attachView(local, "persist:portal-test", "/", remote);
@@ -88,7 +89,8 @@ test("a POST logout inside a game view is refused and opens the manager", () => 
   win.win = {
     contentView: { addChildView() {}, removeChildView() {} },
     getContentSize: () => [1280, 800],
-    webContents: { send: (_channel, event) => events.push(event) },
+    isFocused: () => true,
+    webContents: { send: (_channel, event) => events.push(event), focus() {} },
   };
   win.attachView(remote, "persist:logout-block-test", "/");
 
@@ -109,7 +111,8 @@ test("a POST logout inside a game view is refused and opens the manager", () => 
   other.win = {
     contentView: { addChildView() {}, removeChildView() {} },
     getContentSize: () => [1280, 800],
-    webContents: { send() {} },
+    isFocused: () => true,
+    webContents: { send() {}, focus() {} },
   };
   other.attachView(remote, "persist:logout-block-test", "/");
   let getResponse = null;
@@ -124,7 +127,8 @@ function shellWindow(events = []) {
   win.win = {
     contentView: { addChildView() {}, removeChildView() {} },
     getContentSize: () => [1280, 800],
-    webContents: { send: (_channel, event) => events.push(event) },
+    isFocused: () => true,
+    webContents: { send: (_channel, event) => events.push(event), focus() {} },
   };
   return win;
 }

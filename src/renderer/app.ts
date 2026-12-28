@@ -11,6 +11,7 @@ import {
   showUpdatePopup,
   updateNoteFor,
 } from "./chrome.js";
+import { el } from "./dom.js";
 import { closeDrawer, createDrawer, isDrawerOpen, toggleDrawer } from "./drawer.js";
 import { bootDisplay, bootTheme } from "../shared/theme-boot.js";
 import { setStillSheets } from "@/lib/motion-still";
@@ -19,7 +20,7 @@ import { showShellToast } from "./toast.js";
 import { renderHome } from "./home.js";
 import { aiProgress, renderLocalAi } from "./local-ai.js";
 import { openOffer } from "./offer-open.js";
-import { renderAdd, renderAuth } from "./servers.js";
+import { connectServer, renderAdd, renderAuth } from "./servers.js";
 import { escapeInGame, gameBack, isGameShowing, preloadGame, tryOpenNative } from "./game-screen.js";
 import { checkPendingShare, closeShareSheet, isShareSheetOpen, resumeShareIfWaiting, showShare } from "./share-in.js";
 import { renderSettings, worldTransferPhase } from "./settings.js";
@@ -133,6 +134,14 @@ window.odm.onEvent((event) => {
     // whatever shell screen was laid on top.
     closeOverlay();
     void openOffer(event);
+  } else if (event.kind === "open-server") {
+    closeOverlay();
+    void refresh().then(() => {
+      const server = state.servers.find((entry) => entry.id === event.serverId);
+      if (!server) return;
+      state.joinIntent = event.code ? { origin: server.origin, code: event.code, knownServerId: server.id } : null;
+      void connectServer(server, el("button"));
+    });
   } else if (event.kind === "join-request") {
     // A second pass at the same server (the address alone, once the code
     // has already brought us here) must not wipe the code: it is the whole
