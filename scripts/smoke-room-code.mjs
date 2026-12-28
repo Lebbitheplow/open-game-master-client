@@ -107,11 +107,11 @@ try {
   // server to draw the table with, the slow part on Windows.
   await host.see(/PARTY · 2\/\d+\b.*\bFriend\b/i, "the friend in the host's party", 8 * 60_000);
   console.log("  host: the party is two, and Friend is in it");
-  // The friend's own view of the table: a page of its own, served by the
-  // second app and fed by the host.
-  const table = (windows.table = await openWindow(guestPort, { match: /\/campaigns\//, timeout: 8 * 60_000, name: "guest" }));
-  await table.see(/Waiting in the lobby/i, "the table in the second app", 3 * 60_000, COULD_NOT);
-  await table.see(/First table/i, "the table's name in the second app");
+  // The friend's own view of the table, drawn by the second app's own page
+  // and fed by the host: a sign-in opens the server in the app's screens, not
+  // in a web view laid over them, where a controller stopped working.
+  await guest.see(/Waiting in the lobby/i, "the table in the second app", 8 * 60_000, COULD_NOT);
+  await guest.see(/First table/i, "the table's name in the second app");
   console.log(`a friend joined the table with its room code: ${code} led a second app to ${address} and into the lobby`);
 } catch (error) {
   console.error(`[smoke-room-code] ${error instanceof Error ? error.message : String(error)}`);
