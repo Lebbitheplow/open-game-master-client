@@ -17,7 +17,7 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 // the OpenAI-compatible API it publishes, at a fixed address; "other" is any
 // provider not on the list, at an address the player types, and stays last.
 // Only OpenAI's key also paints, reads aloud and runs the Fast tier.
-export type KeyProviderId = "openai" | "openrouter" | "trustedrouter" | "groq" | "deepseek" | "mistral" | "xai" | "together" | "other";
+export type KeyProviderId = "openai" | "openrouter" | "groq" | "deepseek" | "mistral" | "xai" | "together" | "other";
 
 export interface KeyProvider {
   id: KeyProviderId;
@@ -32,9 +32,8 @@ export interface KeyProvider {
 const OTHER_PROVIDER: KeyProvider = { id: "other", label: "Another provider", baseUrl: "", keyUrl: "", keyPlaceholder: "" };
 
 export const KEY_PROVIDERS: readonly KeyProvider[] = [
-  { id: "openai", label: "OpenAI", baseUrl: OPENAI_BASE_URL, keyUrl: "https://platform.openai.com/api-keys", keyPlaceholder: "sk-...", keyPattern: /^sk-(?!or-|tr-)(proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/ },
+  { id: "openai", label: "OpenAI", baseUrl: OPENAI_BASE_URL, keyUrl: "https://platform.openai.com/api-keys", keyPlaceholder: "sk-...", keyPattern: /^sk-(?!or-)(proj-|svcacct-|admin-)?[A-Za-z0-9_-]{16,}/ },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyUrl: "https://openrouter.ai/keys", keyPlaceholder: "sk-or-...", keyPattern: /^sk-or-/i },
-  { id: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1", keyUrl: "https://trustedrouter.com/console/api-keys", keyPlaceholder: "sk-tr-...", keyPattern: /^sk-tr-/i },
   { id: "groq", label: "Groq", baseUrl: "https://api.groq.com/openai/v1", keyUrl: "https://console.groq.com/keys", keyPlaceholder: "gsk_...", keyPattern: /^gsk_[A-Za-z0-9]{16,}/ },
   { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", keyUrl: "https://platform.deepseek.com/api_keys", keyPlaceholder: "sk-..." },
   { id: "mistral", label: "Mistral", baseUrl: "https://api.mistral.ai/v1", keyUrl: "https://console.mistral.ai/api-keys", keyPlaceholder: "" },
