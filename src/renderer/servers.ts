@@ -243,7 +243,7 @@ export function renderAdd(prefill: string): void {
   form.append(originLabel, error, submit);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void submitJoin(() => openTyped(originField.value), submit, error);
+    void submitJoin(() => openTyped(originField.value), submit, error, undefined, shellText);
   });
   const hint = shellElement(
     "p",

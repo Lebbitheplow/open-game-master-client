@@ -1,3 +1,4 @@
+import { formatCopy } from "./format-copy";
 // Moving the device world to another device (the server's /api/admin/world,
 // src/lib/ops/world-archive.ts there): the server packs the world into one
 // file, or checks one the person picked, as a job; this starts the job,
@@ -110,11 +111,20 @@ export function describeCounts(counts: WorldCounts): string {
 }
 
 // The question asked before an import replaces the world.
-export function describePreview(preview: WorldPreview, locale?: string): string {
+export function describePreview(preview: WorldPreview, locale?: string, format = formatCopy): string {
   const saved = Number.isFinite(Date.parse(preview.createdAt))
     ? new Date(preview.createdAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })
     : "";
-  return `${describeCounts(preview.counts)}${saved ? `, saved ${saved}` : ""}. You will play as ${preview.owner}.`;
+  const { campaigns, users, messages, files } = preview.counts;
+  const count = (n: number, one: string, many: string) => format(n === 1 ? one : many, { n: n.toLocaleString(locale ?? "en-US") });
+  return format("{campaigns}, {users}, {messages} and {files}{saved}. You will play as {owner}.", {
+    campaigns: count(campaigns, "{n} campaign", "{n} campaigns"),
+    users: count(users, "{n} account", "{n} accounts"),
+    messages: count(messages, "{n} message", "{n} messages"),
+    files: count(files, "{n} file", "{n} files"),
+    saved: saved ? format(", saved {date}", { date: saved }) : "",
+    owner: preview.owner,
+  });
 }
 
 // The file name offered when saving: the server's own, which carries the date.

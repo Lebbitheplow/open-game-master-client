@@ -4,10 +4,10 @@ import { shellButton, shellElement } from "./dom.js";
 // card, the invite banner, and the footer with the updater controls.
 import { DISCORD_URL, GITHUB_URL } from "../shared/project-links.js";
 import type { UpdateStatus } from "../shared/types";
-import { brandMark, button, chip, el, icon, iconButton, spinner } from "./dom.js";
+import { brandMark, chip, el, icon, iconButton, spinner } from "./dom.js";
 import { renderDrawer, toggleDrawer } from "./drawer.js";
 import { setAppLanguage, unmountGame } from "./game-screen.js";
-import { APP_LANGUAGES, appLanguage, formatShellText, isAppLanguageChoice, localizeShellComputed, localizeShellLabel, localizeShellText, readAppLanguageChoice, shellText, syncShellLanguage } from "./shell-language.js";
+import { APP_LANGUAGES, appLanguage, formatShellText, isAppLanguageChoice, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, readAppLanguageChoice, shellText, syncShellLanguage } from "./shell-language.js";
 import { showShellToast } from "./toast.js";
 import { languageFlag } from "./flags.js";
 import { renderHelp } from "./help.js";
@@ -404,12 +404,18 @@ function rerenderHome(): void {
   if (state.screenName === "home") renderHome();
 }
 
+// Keep the update message in the current language when switching without
+// restarting the check, download or install.
+export function updateMessage(): string {
+  return messageText(state.updateNote);
+}
+
 // One line for the footer once a check has answered.
 export function updateNoteFor(update: UpdateStatus | null, latest = ""): string {
-  if (!update) return `Version ${latest} is available.`;
-  if (!update.available) return "You have the latest version.";
-  if (update.canSelfUpdate || update.canDownload) return `Version ${update.latest} is ready to install.`;
-  return `Version ${update.latest} is available. ${update.instruction}`;
+  if (!update) return formatShellText("Version {latest} is available.", { latest });
+  if (!update.available) return shellText("You have the latest version.");
+  if (update.canSelfUpdate || update.canDownload) return formatShellText("Version {latest} is ready to install.", { latest: update.latest });
+  return formatShellText("Version {latest} is available. {instruction}", { latest: update.latest, instruction: shellText(update.instruction) });
 }
 
 // The update button: install when one is ready, fetch it from GitHub when
@@ -420,16 +426,16 @@ export function updateControls(rerender: () => void): HTMLElement {
   const update = state.updateStatus;
   if (update?.available && !update.canSelfUpdate && !update.canDownload) {
     // The shell window hands http(s) opens to the system browser.
-    const get = button("primary", `Get ${update.latest}`, () => {
+    const get = shellButton("primary", () => formatShellText("Get {latest}", { latest: update.latest }), () => {
       window.open(update.releasesUrl);
     }, "download");
     get.classList.add("quiet-size");
     return get;
   }
   if (update?.available && (update.canSelfUpdate || update.canDownload)) {
-    const install = button("primary", installLabel(update), (btn) => {
+    const install = shellButton("primary", () => installLabel(update), (btn) => {
       btn.disabled = true;
-      state.updateNote = "Starting the download...";
+      state.updateNote = () => shellText("Starting the download...");
       void window.odm.updateInstall().then((result) => {
         if (!result.ok) {
           state.updateNote = result.error;
@@ -443,11 +449,11 @@ export function updateControls(rerender: () => void): HTMLElement {
   }
   return shellButton("quiet", "Check for updates", (btn) => {
     btn.disabled = true;
-    state.updateNote = "Checking...";
+    state.updateNote = () => shellText("Checking...");
     void window.odm.updateCheck().then((result) => {
       if (result.ok) {
         state.updateStatus = result.update;
-        state.updateNote = updateNoteFor(result.update);
+        state.updateNote = () => updateNoteFor(result.update);
       } else {
         state.updateNote = result.error;
       }
@@ -458,7 +464,7 @@ export function updateControls(rerender: () => void): HTMLElement {
 }
 
 function installLabel(update: UpdateStatus): string {
-  return `Update to ${update.latest}`;
+  return formatShellText("Update to {latest}", { latest: update.latest });
 }
 
 // The update popup: a modal over whatever screen is up, so a new version is
@@ -484,32 +490,30 @@ export function showUpdatePopup(update: UpdateStatus): void {
   const scrim = el("div", "update-popup-scrim");
   scrim.setAttribute("role", "alertdialog");
   scrim.setAttribute("aria-modal", "true");
-  scrim.setAttribute("aria-label", "Update available");
+  localizeShellLabel(scrim, "Update available", false);
   const card = el("section", "update-popup card ornate");
   const canInstall = update.canSelfUpdate || update.canDownload;
   const note = el("p", "update-popup-note", "");
   const paint = () => {
-    note.textContent = state.updateNote && state.updateNote !== updateNoteFor(update) ? state.updateNote : "";
+    localizeShellComputed(note, () => updateMessage() === updateNoteFor(update) ? "" : updateMessage());
   };
   card.append(
-    el("p", "eyebrow", "Update available"),
-    el("h2", "", `Version ${update.latest}`),
-    el(
-      "p",
-      "sub",
+    shellElement("p", "eyebrow", "Update available"),
+    localizeShellComputed(el("h2"), () => formatShellText("Version {version}", { version: update.latest })),
+    localizeShellComputed(el("p", "sub"), () =>
       canInstall
-        ? `You are on ${update.current}. Hosts on a newer version may not open in an older app, so it is worth taking now.`
-        : `You are on ${update.current}. ${update.instruction}`,
+        ? formatShellText("You are on {current}. Hosts on a newer version may not open in an older app, so it is worth taking now.", { current: update.current })
+        : formatShellText("You are on {current}. {instruction}", { current: update.current, instruction: shellText(update.instruction) }),
     ),
     note,
   );
   const actions = el("div", "update-popup-actions");
-  const later = button("quiet", "Later", () => closeUpdatePopup());
+  const later = shellButton("quiet", "Later", () => closeUpdatePopup());
   if (canInstall) {
-    const install = button("primary", installLabel(update), (btn) => {
+    const install = shellButton("primary", () => installLabel(update), (btn) => {
       btn.disabled = true;
       later.disabled = true;
-      state.updateNote = "Starting the download...";
+      state.updateNote = () => shellText("Starting the download...");
       paint();
       void window.odm.updateInstall().then((result) => {
         if (!result.ok) {
@@ -522,7 +526,7 @@ export function showUpdatePopup(update: UpdateStatus): void {
     }, "download");
     actions.append(later, install);
   } else {
-    actions.append(later, button("primary", `Get ${update.latest}`, () => window.open(update.releasesUrl), "download"));
+    actions.append(later, shellButton("primary", () => formatShellText("Get {latest}", { latest: update.latest }), () => window.open(update.releasesUrl), "download"));
   }
   card.append(actions);
   scrim.append(card);
@@ -567,7 +571,7 @@ export function footer(): HTMLElement {
   const version = state.appInfo?.version
     ? `Open Game Master ${state.appInfo.version}`
     : "Open Game Master";
-  foot.append(el("span", "", state.updateNote || version));
+  foot.append(localizeShellComputed(el("span"), () => updateMessage() || version));
   if (!isAndroid) {
     foot.append(updateControls(rerenderHome));
     foot.append(

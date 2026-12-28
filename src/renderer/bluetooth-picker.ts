@@ -1,3 +1,4 @@
+import { appLanguage, readAppLanguageChoice, shellText } from "./shell-language.js";
 // The Web Bluetooth device picker: a list of what the scan sees, fed by the
 // main process over window.odmBluetooth. Compiled as a classic script like
 // app.ts, so the preload bridge is reached through a cast, not a global
@@ -11,14 +12,17 @@ interface OdmBluetoothBridge {
 
 const odmBluetooth = (window as unknown as { odmBluetooth: OdmBluetoothBridge }).odmBluetooth;
 
+document.documentElement.lang = appLanguage(readAppLanguageChoice(), navigator.language);
+document.title = shellText("Connect a Bluetooth die");
+
 const pickerRoot = document.getElementById("app") as HTMLDivElement;
 
 function pickerRender(devices: { deviceId: string; deviceName: string }[]): void {
   const title = document.createElement("h2");
-  title.textContent = "Connect a Bluetooth die";
+  title.textContent = shellText("Connect a Bluetooth die");
   const sub = document.createElement("p");
   sub.className = "sub";
-  sub.textContent = "Pick the die to connect. Rolling it wakes it up.";
+  sub.textContent = shellText("Pick the die to connect. Rolling it wakes it up.");
   const choices = document.createElement("div");
   choices.className = "choices";
   for (const device of devices) {
@@ -33,10 +37,10 @@ function pickerRender(devices: { deviceId: string; deviceName: string }[]): void
   }
   const searching = document.createElement("p");
   searching.className = "hint";
-  searching.textContent = devices.length === 0 ? "Searching nearby..." : "Still searching...";
+  searching.textContent = shellText(devices.length === 0 ? "Searching nearby..." : "Still searching...");
   const cancel = document.createElement("button");
   cancel.className = "ghost";
-  cancel.textContent = "Cancel";
+  cancel.textContent = shellText("Cancel");
   cancel.addEventListener("click", () => odmBluetooth.cancel());
   pickerRoot.replaceChildren(title, sub, choices, searching, cancel);
 }

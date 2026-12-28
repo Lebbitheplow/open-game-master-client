@@ -29,7 +29,8 @@ import {
 } from "../shared/share-in-logic.js";
 import type { HomeCampaign, HomeHost, SharedBatch } from "../shared/types";
 import { HostClient, HostError } from "./api/host.js";
-import { button, el, icon, spinner } from "./dom.js";
+import { formatShellText, localizeShellComputed, shellText } from "./shell-language.js";
+import { shellButton as button, el, icon, shellElement, spinner } from "./dom.js";
 import { gameNavigate, handOverSharedRecordings, mountedHostId } from "./game-screen.js";
 import { campaignPicture, openHost } from "./home.js";
 import { renderAdd, signInTo } from "./servers.js";
@@ -234,7 +235,7 @@ function fileList(shared: SharedBatch): HTMLElement {
     if (size) row.append(el("span", "share-in-file-size", size));
     list.append(row);
   }
-  if (shared.files.length > 6) list.append(el("li", "share-in-more", `and ${shared.files.length - 6} more`));
+  if (shared.files.length > 6) list.append(localizeShellComputed(el("li", "share-in-more"), () => formatShellText("and {count} more", { count: shared.files.length - 6 })));
   return list;
 }
 
@@ -253,12 +254,12 @@ function choiceButton(choice: ShareChoice): HTMLButtonElement {
   }
   const words = el("span", "share-in-words");
   words.append(el("span", "share-in-title", choice.title));
-  const line = choice.canTranscribe
-    ? choice.last
-      ? `${choice.hostName} · last time`
-      : choice.hostName
-    : `${choice.hostName} · cannot turn speech into text yet: an admin installs it under Admin > Speech`;
-  words.append(el("span", "share-in-host", line));
+  const line = () => {
+    const name = host?.kind === "local" ? shellText(DEVICE) : choice.hostName;
+    if (!choice.canTranscribe) return formatShellText("{host} · cannot turn speech into text yet: an admin installs it under Admin > Speech", { host: name });
+    return choice.last ? formatShellText("{host} · last time", { host: name }) : name;
+  };
+  words.append(localizeShellComputed(el("span", "share-in-host"), line));
   btn.append(thumb, words);
   if (choice.canTranscribe) btn.append(icon("upload"));
   btn.addEventListener("click", () => go(choice));
@@ -267,27 +268,32 @@ function choiceButton(choice: ShareChoice): HTMLButtonElement {
 
 function paint(body: HTMLElement, shared: SharedBatch, result: { view: ShareView; hostCount: number } | null): void {
   body.replaceChildren();
-  const problem = batchProblem(shared) || (shared.state === "ready" ? (unreadableFile(shared) ? unreadableWords(unreadableFile(shared)) : "") : "");
+  const problem = batchProblem(shared);
   if (problem) {
-    body.append(el("p", "share-in-problem", problem));
+    body.append(shared.error ? el("p", "share-in-problem", problem) : shellElement("p", "share-in-problem", problem));
     return;
   }
-  if (shared.tooMany) body.append(el("p", "share-in-note", "Only the first 16 came in: a session has at most 16 tracks."));
+  const unreadable = shared.state === "ready" && unreadableFile(shared);
+  if (unreadable) {
+    body.append(localizeShellComputed(el("p", "share-in-problem"), () => unreadableWords(unreadable, formatShellText)));
+    return;
+  }
+  if (shared.tooMany) body.append(shellElement("p", "share-in-note", "Only the first 16 came in: a session has at most 16 tracks."));
   if (shared.state === "copying" || !result) {
     const waiting = el("p", "share-in-waiting");
     waiting.setAttribute("role", "status");
-    waiting.append(spinner(), document.createTextNode(shared.state === "copying" ? "Getting the recording ready…" : "Finding your campaigns…"));
+    waiting.append(spinner(), shellElement("span", "", shared.state === "copying" ? "Getting the recording ready…" : "Finding your campaigns…"));
     body.append(waiting);
     return;
   }
   const { view, hostCount } = result;
   if (view.choices.length) {
-    body.append(el("p", "share-in-ask", view.choices.length === 1 ? "Your campaign:" : "Which campaign is it for?"));
+    body.append(shellElement("p", "share-in-ask", view.choices.length === 1 ? "Your campaign:" : "Which campaign is it for?"));
     const list = el("div", "share-in-list stagger");
     for (const choice of view.choices) list.append(choiceButton(choice));
     body.append(list);
   } else {
-    body.append(el("p", "share-in-empty", emptyWords(view, hostCount)));
+    body.append(shellElement("p", "share-in-empty", emptyWords(view, hostCount)));
     if (hostCount === 0) body.append(button("secondary", "Add a server", () => {
       closeShareSheet();
       renderAdd("");
@@ -295,7 +301,10 @@ function paint(body: HTMLElement, shared: SharedBatch, result: { view: ShareView
   }
   for (const trouble of view.troubles) {
     const row = el("div", "share-in-trouble");
-    row.append(el("p", "", troubleWords(trouble)));
+    const local = state.feed?.hosts.find((host) => host.id === trouble.hostId)?.kind === "local";
+    row.append(localizeShellComputed(el("p"), () =>
+      troubleWords(local ? { ...trouble, hostName: shellText(DEVICE) } : trouble, formatShellText),
+    ));
     if (trouble.trouble === "signIn") {
       const server = state.servers.find((entry) => entry.id === trouble.hostId);
       if (server) {
@@ -325,9 +334,9 @@ export function showShare(next: SharedBatch): void {
     scrim.setAttribute("aria-labelledby", "share-in-heading");
     scrim.dataset.shareIn = "";
     const card = el("section", "update-popup card ornate share-in");
-    const heading = el("h2", "", shareHeading(next));
+    const heading = localizeShellComputed(el("h2"), () => shareHeading(next, formatShellText));
     heading.id = "share-in-heading";
-    card.append(el("p", "eyebrow", "Add a session"), heading, fileList(next), el("p", "sub", shareExplainer(next)));
+    card.append(shellElement("p", "eyebrow", "Add a session"), heading, fileList(next), shellElement("p", "sub", shareExplainer(next)));
     const body = el("div", "share-in-body");
     body.setAttribute("aria-live", "polite");
     card.append(body);

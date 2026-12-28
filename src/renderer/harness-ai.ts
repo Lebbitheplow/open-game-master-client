@@ -5,14 +5,14 @@
 // itself: the server is what will start the program, so its answer is the
 // only one that counts, and no vendor password or key is ever asked for.
 import { backLink, formCard, intro, loadingScreen, show } from "./chrome.js";
-import { button, chip, copyText, el, shellButton, shellElement } from "./dom.js";
+import { chip, copyText, el, shellButton, shellElement } from "./dom.js";
 import { renderError } from "./servers.js";
 import { state } from "./state.js";
 import type { AiSetup, HarnessCard, HarnessStatusResult } from "../shared/types";
 import { harnessFastModel } from "../shared/ai-setup.js";
 import { harnessDescription, harnessReduced, harnessReducedWarning, harnessStep, harnessTag, listedHarnessCards } from "../shared/harness-card.js";
 import { speedChoice } from "./speed-choice.js";
-import { formatShellText, localizeShellComputed, localizeShellLabel } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText } from "./shell-language.js";
 import { renderAgentPictures } from "./local-ai.js";
 
 type Finish = (setup: AiSetup, next?: () => void) => Promise<void>;
@@ -22,9 +22,9 @@ function copyLine(text: string): HTMLElement {
   const row = el("div", "status-line");
   const code = el("code", "", text);
   code.style.userSelect = "all";
-  const copy = button("quiet", "Copy", (btn) => {
+  const copy = shellButton("quiet", "Copy", (btn) => {
     void copyText(text).then((ok) => {
-      btn.textContent = ok ? "Copied" : "Copy";
+      localizeShellText(btn.querySelector<HTMLElement>("span")!, ok ? "Copied" : "Copy");
     });
   });
   row.append(code, copy);
@@ -111,7 +111,7 @@ function drawDetail(
   const backToList = backLink("Agents", () => drawPicker(statuses, current, finish, back));
   const step = harnessStep(card);
   if (step === "unavailable") {
-    show("narrow", backToList, intro(card.label, ""), formCard(el("p", "error", card.message ?? "Not available here.")));
+    show("narrow", backToList, intro(() => card.label, ""), formCard(card.message ? el("p", "error", card.message) : shellElement("p", "error", "Not available here.")));
     return;
   }
   // Installed, but it cannot narrate as it is (opencode 1.x, or a config of
@@ -122,10 +122,10 @@ function drawDetail(
     show(
       "narrow",
       backToList,
-      intro(card.label, ""),
+      intro(() => card.label, ""),
       formCard(
         el("p", "error", card.message ?? ""),
-        el("p", "hint", `Fix it in a terminal on this computer, then check again. ${card.label}'s install command:`),
+        localizeShellComputed(el("p", "hint"), () => formatShellText("Fix it in a terminal on this computer, then check again. {agent}'s install command:", { agent: card.label })),
         copyLine(card.installHint ?? ""),
         shellButton("primary", "Check again", again, "refresh"),
       ),
@@ -154,23 +154,24 @@ function drawDetail(
       copyLine(card.signInHint ?? ""),
       shellButton("primary", "Check again", again, "refresh"),
     );
-    show("narrow", backToList, intro(card.label, ""), steps);
+    show("narrow", backToList, intro(() => card.label, ""), steps);
     return;
   }
 
   const form = el("form");
   const models = [...card.models];
   const pick = (labelText: string, value: string, preferCheap: boolean) => {
-    const wrap = el("label", "", labelText);
+    const wrap = el("label");
+    wrap.append(shellElement("span", "", labelText));
     const select = el("select");
-    const first = el("option", "", preferCheap ? "Same as the story model" : "The program's own default");
+    const first = shellElement("option", "", preferCheap ? "Same as the story model" : "The program's own default");
     first.value = "";
     select.append(first);
     const ordered = preferCheap
       ? [...models].sort((a, b) => Number(Boolean(b.cheap)) - Number(Boolean(a.cheap)))
       : models;
     for (const model of ordered) {
-      const option = el("option", "", model.cheap && preferCheap ? `${model.label} (light)` : model.label);
+      const option = localizeShellComputed(el("option"), () => model.cheap && preferCheap ? formatShellText("{model} (light)", { model: model.label }) : model.label);
       option.value = model.id;
       select.append(option);
     }
@@ -197,18 +198,17 @@ function drawDetail(
   utility.select.addEventListener("change", offerFast);
   offerFast();
   const paints = card.nativeImages !== "no";
-  const scope = el(
-    "p",
-    "hint",
+  const scope = localizeShellComputed(el("p", "hint"), () => formatShellText(
     paints
-      ? `Every campaign on this computer has it tell the story from now on, on its own sign-in and plan. ${card.label} can paint too: the next screen offers it, after one test map.`
+      ? "Every campaign on this computer has it tell the story from now on, on its own sign-in and plan. {agent} can paint too: the next screen offers it, after one test map."
       : "Every campaign on this computer has it tell the story from now on, on its own sign-in and plan. Pictures stay as they are: a local image AI keeps painting, and otherwise the tables use their painted placeholders.",
-  );
-  const submit = button("primary", "Save and play", undefined, "play");
+    { agent: card.label },
+  ));
+  const submit = shellButton("primary", "Save and play", undefined, "play");
   submit.type = "submit";
   submit.classList.add("block");
   const tuning = el("details", "tuning");
-  tuning.append(el("summary", "", "Optional tuning: bookkeeping model and speed"), utility.wrap, speed.row);
+  tuning.append(shellElement("summary", "", "Optional tuning: bookkeeping model and speed"), utility.wrap, speed.row);
   form.append(story.wrap, tuning, scope, submit);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -230,7 +230,7 @@ function drawDetail(
         submit.disabled = false;
       });
   });
-  const warning = harnessReduced(card) ? el("p", "error", harnessReducedWarning(card)) : null;
+  const warning = harnessReduced(card) ? localizeShellComputed(el("p", "error"), () => harnessReducedWarning(card, formatShellText)) : null;
   if (warning) warning.setAttribute("role", "alert");
-  show("narrow", backToList, intro(`Tell the story with ${card.label}`, harnessDescription(card)), formCard(warning, form));
+  show("narrow", backToList, intro(() => formatShellText("Tell the story with {agent}", { agent: card.label }), () => harnessDescription(card, formatShellText)), formCard(warning, form));
 }

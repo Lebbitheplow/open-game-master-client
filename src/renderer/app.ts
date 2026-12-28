@@ -26,7 +26,7 @@ import { renderSettings, worldTransferPhase } from "./settings.js";
 import { refresh, refreshFeed, state, tunnelWatchers } from "./state.js";
 import { closeSteamOffer, isSteamOfferOpen, maybeOfferSteam } from "./steam.js";
 import { endTour, isTourActive, maybeStartAppTour } from "./tour.js";
-import { syncShellLanguage } from "./shell-language.js";
+import { formatShellText, localizeShellComputed, shellText, syncShellLanguage } from "./shell-language.js";
 
 const { drawer, scrim } = createDrawer();
 mountShell(drawer, scrim);
@@ -100,7 +100,8 @@ window.odm.onEvent((event) => {
     const bar = aiProgress.current;
     if (installing && bar && event.status.progress) {
       bar.fill.style.width = `${event.status.progress.percent}%`;
-      bar.label.textContent = `${event.status.progress.label} (${event.status.progress.percent}%)`;
+      const { label, percent } = event.status.progress;
+      localizeShellComputed(bar.label, () => `${shellText(label)} (${percent}%)`);
     } else if (state.screenName === "local-ai") {
       // The installed-on-this-machine card follows the engine live: a
       // crash, a restart, a start that gave up.
@@ -112,16 +113,16 @@ window.odm.onEvent((event) => {
       // The background check found something: keep its status so the
       // footer and Settings offer the update button straight away.
       if (progress.status) state.updateStatus = progress.status;
-      state.updateNote = updateNoteFor(progress.status, progress.latest);
+      state.updateNote = () => updateNoteFor(progress.status, progress.latest);
       // A popup, not a line of small print: an app behind its host is a
       // source of trouble the player should hear about at once.
       if (progress.status) showUpdatePopup(progress.status);
     } else if (progress.state === "downloading") {
-      state.updateNote = `Downloading update... ${progress.percent}%`;
+      state.updateNote = () => formatShellText("Downloading update... {percent}%", { percent: progress.percent });
     } else if (progress.state === "installing") {
-      state.updateNote = progress.message || "Installing the update...";
+      state.updateNote = () => shellText(progress.message || "Installing the update...");
     } else if (progress.state === "ready") {
-      state.updateNote = progress.message || "Restarting to install the update...";
+      state.updateNote = () => shellText(progress.message || "Restarting to install the update...");
     } else if (progress.state === "error") {
       state.updateNote = progress.error;
     }
@@ -177,7 +178,7 @@ void window.odm.appInfo().then((info) => {
   // The background check may have answered before this page was listening.
   if (info.update?.available) {
     state.updateStatus = info.update;
-    state.updateNote = updateNoteFor(info.update);
+    state.updateNote = () => updateNoteFor(info.update ?? null);
     showUpdatePopup(info.update);
   }
   rerenderHome();

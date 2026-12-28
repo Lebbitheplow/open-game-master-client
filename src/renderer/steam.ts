@@ -5,7 +5,8 @@
 // the world. The same add is offered once in a popup at first launch on a
 // Steam Deck in Desktop Mode.
 import { isUpdatePopupOpen } from "./chrome.js";
-import { button, el, spinner } from "./dom.js";
+import { formatShellText, localizeShellComputed, localizeShellLabel, messageText, shellFailure, shellText, type ShellMessage } from "./shell-language.js";
+import { shellButton as button, el, shellElement, spinner } from "./dom.js";
 import { isDrawerOpen } from "./drawer.js";
 import { isGameShowing } from "./game-screen.js";
 import { state } from "./state.js";
@@ -16,8 +17,8 @@ type SteamNote =
   | { kind: "none" }
   | { kind: "working"; restarting: boolean }
   | { kind: "confirm" }
-  | { kind: "done"; text: string }
-  | { kind: "error"; message: string };
+  | { kind: "done"; text: () => string }
+  | { kind: "error"; message: ShellMessage };
 
 const steam: {
   note: SteamNote;
@@ -43,11 +44,11 @@ export function forgetSteamNote(): void {
 }
 
 function doneText(result: Extract<SteamAddResult, { state: "added" | "updated" }>): string {
-  const library = result.persona ? `${result.persona}'s Steam library` : "your Steam library";
-  const what = result.state === "added" ? `Added to ${library}, with its artwork.` : `The app's place in ${library} and its artwork are up to date.`;
-  const when = result.restarted ? " Steam is starting again." : " It shows up the next time Steam starts.";
-  const where = state.appInfo?.deck?.device ? " In Game Mode it waits under Non-Steam in your library." : "";
-  const moved = result.moved ? ` The app's file is now ${result.moved}, a name that stays the same through updates.` : "";
+  const library = result.persona ? formatShellText("{name}'s Steam library", { name: result.persona }) : shellText("your Steam library");
+  const what = formatShellText(result.state === "added" ? "Added to {library}, with its artwork." : "The app's place in {library} and its artwork are up to date.", { library });
+  const when = shellText(result.restarted ? " Steam is starting again." : " It shows up the next time Steam starts.");
+  const where = state.appInfo?.deck?.device ? shellText(" In Game Mode it waits under Non-Steam in your library.") : "";
+  const moved = result.moved ? formatShellText(" The app's file is now {file}, a name that stays the same through updates.", { file: result.moved }) : "";
   return `${what}${when}${where}${moved}`;
 }
 
@@ -55,12 +56,10 @@ async function add(restart: boolean): Promise<void> {
   const ask = window.odm.addToSteam;
   if (!ask || steam.note.kind === "working") return;
   setNote({ kind: "working", restarting: restart });
-  const result = await ask(restart).catch(
-    (): SteamAddResult => ({ ok: false, error: "The app could not reach Steam's files." }),
-  );
+  const result = await ask(restart).catch(() => shellFailure("The app could not reach Steam's files."));
   if (!result.ok) setNote({ kind: "error", message: result.error });
   else if (result.state === "needs-restart") setNote({ kind: "confirm" });
-  else setNote({ kind: "done", text: doneText(result) });
+  else setNote({ kind: "done", text: () => doneText(result) });
 }
 
 // The note's lines. Settings draws Steam's restart question with its own
@@ -72,11 +71,11 @@ function noteNodes(note: SteamNote, inline = true): HTMLElement[] {
     case "working": {
       const line = el("p", "hint memory-working");
       const text = note.restarting ? "Closing Steam, adding the app and opening Steam again" : "Adding the app to Steam";
-      line.append(spinner(), document.createTextNode(` ${text}...`));
+      line.append(spinner(), localizeShellComputed(el("span"), () => ` ${shellText(text)}...`));
       return [line];
     }
     case "confirm": {
-      const question = el("p", "", "Steam is open. It has to close and open again to take the new game, so anything running in Steam, a game or a download, stops too.");
+      const question = shellElement("p", "", "Steam is open. It has to close and open again to take the new game, so anything running in Steam, a game or a download, stops too.");
       if (!inline) return [question];
       const actions = el("div", "transfer-actions");
       actions.append(
@@ -86,9 +85,9 @@ function noteNodes(note: SteamNote, inline = true): HTMLElement[] {
       return [question, actions];
     }
     case "done":
-      return [el("p", "hint", note.text)];
+      return [localizeShellComputed(el("p", "hint"), note.text)];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => messageText(note.message))];
   }
 }
 
@@ -99,9 +98,9 @@ export function steamRows(): HTMLElement[] {
   const launched = Boolean(state.appInfo.deck?.steam);
   const line = el("div", "settings-row");
   const go = button("secondary", "Add to Steam", () => void add(false), "gamepad");
-  line.append(el("span", "grow", "Put this app in your Steam library with its artwork, so it starts from Game Mode like any game"), go);
+  line.append(shellElement("span", "grow", "Put this app in your Steam library with its artwork, so it starts from Game Mode like any game"), go);
   if (launched) {
-    line.append(el("p", "hint", "Steam started this run, so the app is in your Steam library already. To add it again, start it from your desktop."));
+    line.append(shellElement("p", "hint", "Steam started this run, so the app is in your Steam library already. To add it again, start it from your desktop."));
   }
   const status = el("div", "memory-status");
   status.setAttribute("aria-live", "polite");
@@ -149,15 +148,15 @@ function showSteamOffer(): void {
   const scrim = el("div", "update-popup-scrim");
   scrim.setAttribute("role", "alertdialog");
   scrim.setAttribute("aria-modal", "true");
-  scrim.setAttribute("aria-label", "Add to Steam");
+  localizeShellLabel(scrim, "Add to Steam", false);
   const card = el("section", "update-popup card ornate");
   const status = el("div", "memory-status");
   status.setAttribute("aria-live", "polite");
   const actions = el("div", "update-popup-actions");
   card.append(
     el("p", "eyebrow", "Steam Deck"),
-    el("h2", "", "Play from Game Mode"),
-    el(
+    shellElement("h2", "", "Play from Game Mode"),
+    shellElement(
       "p",
       "sub",
       "Add Open Game Master to your Steam library, with its artwork, and it starts from Game Mode like any other game. Settings keeps this button if you would rather wait.",

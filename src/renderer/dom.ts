@@ -1,4 +1,4 @@
-import { localizeShellText } from "./shell-language.js";
+import { localizeShellComputed, localizeShellText } from "./shell-language.js";
 
 // The shell's small vocabulary of elements: one element factory, the Lucide
 // icon set the game draws with, and the chips, tiles, buttons and inputs
@@ -180,10 +180,10 @@ export function button(
 }
 
 export function shellButton(
-  kind: ButtonKind, label: string, onClick?: (btn: HTMLButtonElement) => void, leading?: IconName,
+  kind: ButtonKind, label: string | (() => string), onClick?: (btn: HTMLButtonElement) => void, leading?: IconName,
 ): HTMLButtonElement {
-  const btn = button(kind, label, onClick, leading);
-  btn.lastChild?.replaceWith(shellElement("span", "", label));
+  const btn = button(kind, "", onClick, leading);
+  btn.lastChild?.replaceWith(typeof label === "string" ? shellElement("span", "", label) : localizeShellComputed(el("span"), label));
   return btn;
 }
 

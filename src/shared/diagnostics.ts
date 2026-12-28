@@ -1,3 +1,4 @@
+import { formatCopy } from "./format-copy";
 import type { LocalAiStatus, VerifyReport } from "./types";
 
 // The summary a player copies into a bug report (Settings, Troubleshooting):
@@ -50,15 +51,15 @@ export function redactHome(file: string, home: string): string {
 }
 
 // One phrase for a check's outcome, for the summary and the Settings card.
-export function describeVerify(report: VerifyReport | null): string {
+export function describeVerify(report: VerifyReport | null, format = formatCopy): string {
   if (!report) return "no manifest to check against";
   if (!report.unpacked) return "not unpacked yet";
   const wrong = report.missing.length + report.changed.length;
   if (!wrong) return `all ${report.listed} files present${report.hashed ? " and intact" : ""}`;
   const parts: string[] = [];
-  if (report.missing.length) parts.push(`${report.missing.length} missing`);
-  if (report.changed.length) parts.push(`${report.changed.length} changed`);
-  return `${parts.join(", ")} of ${report.listed}`;
+  if (report.missing.length) parts.push(format("{count} missing", { count: report.missing.length }));
+  if (report.changed.length) parts.push(format("{count} changed", { count: report.changed.length }));
+  return format("{parts} of {total}", { parts: parts.join(", "), total: report.listed });
 }
 
 // The image engine's state, and its checkpoint only when the app's own

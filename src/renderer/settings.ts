@@ -12,6 +12,7 @@ import {
   show,
   showOverlay,
   updateControls,
+  updateMessage,
 } from "./chrome.js";
 import { HostClient } from "./api/host.js";
 import { shellButton as button, chip, copyText, el, icon, input, shellElement, spinner } from "./dom.js";
@@ -22,7 +23,7 @@ import { offlineToggle, openOnPrimaryHost, renderHome } from "./home.js";
 import { GUIDE_URL, renderHelp } from "./help.js";
 import { openLocal, shareRow } from "./local.js";
 import { renderLocalAi } from "./local-ai.js";
-import { formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, shellText } from "./shell-language.js";
+import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellText, type ShellMessage } from "./shell-language.js";
 import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
 import { PAD_LEGEND, deckStatusLine, type DeckChoice } from "../shared/deck.js";
 import { describePreview, formatBytes, type WorldPreview } from "../shared/world-transfer.js";
@@ -32,7 +33,7 @@ import { forgetSteamNote, steamRows } from "./steam.js";
 import { startAppTour } from "./tour.js";
 import { forgetWorldMedia, worldMediaSection } from "./world-media.js";
 
-export function section(iconName: IconName, title: string, detail: string): {
+export function section(iconName: IconName, title: string, detail: string | (() => string)): {
   card: HTMLElement;
   body: HTMLElement;
 } {
@@ -41,7 +42,7 @@ export function section(iconName: IconName, title: string, detail: string): {
   head.append(chip(iconName));
   const text = el("div", "grow");
   text.append(shellElement("h3", "", title));
-  if (detail) text.append(shellElement("p", "detail", detail));
+  if (detail) text.append(typeof detail === "string" ? shellElement("p", "detail", detail) : localizeShellComputed(el("p", "detail"), detail));
   head.append(text);
   const body = el("div", "settings-body");
   card.append(head, body);
@@ -123,7 +124,7 @@ function deckSection(): HTMLElement | null {
   const deck = state.appInfo?.deck;
   const setChoice = window.odm.setDeckChoice;
   if (isAndroid || !deck || !setChoice) return null;
-  const { card, body } = section("gamepad", "Steam Deck and controllers", deckStatusLine(deck, (key, vars = {}) => formatShellText(key, vars)));
+  const { card, body } = section("gamepad", "Steam Deck and controllers", () => deckStatusLine(deck, (key, vars = {}) => formatShellText(key, vars)));
   const choices = el("div", "deck-choice");
   choices.setAttribute("role", "radiogroup");
   localizeShellLabel(choices, "Steam Deck layout", false);
@@ -146,7 +147,13 @@ function deckSection(): HTMLElement | null {
   }
   body.append(row("Deck layout. Auto turns it on on a Steam Deck and in Steam's Game Mode", choices), ...steamRows());
   const legend = el("dl", "pad-legend");
-  for (const entry of PAD_LEGEND) legend.append(el("dt", "", entry.control), shellElement("dd", "", entry.does));
+  for (const entry of PAD_LEGEND) {
+    // The game catalog also has a scroll, the item. Here it is the action.
+    const action = entry.does === "Scroll"
+      ? localizeShellComputed(el("dd"), () => shellText(currentShellLanguage() === "zh" ? "Scroll the page" : entry.does))
+      : shellElement("dd", "", entry.does);
+    legend.append(shellElement("dt", "", entry.control), action);
+  }
   body.append(shellElement("span", "settings-label", "Controller buttons"), legend);
   return card;
 }
@@ -159,7 +166,7 @@ let betaUpdates: boolean | null = null;
 let discordPresence: boolean | null = null;
 
 function appSection(): HTMLElement {
-  const version = state.appInfo?.version ? `Version ${state.appInfo.version}` : "";
+  const version = state.appInfo?.version;
   // A store install has no update controls and no beta channel: the store
   // brings every update (src/main/updater.ts).
   const kind = state.appInfo?.installKind;
@@ -167,10 +174,14 @@ function appSection(): HTMLElement {
   const { card, body } = section(
     "cpu",
     "This app",
-    store ? `${version}${version ? ". " : ""}Updates arrive through ${store}.` : version,
+    () => {
+      const label = version ? formatShellText("Version {version}", { version }) : "";
+      if (!store) return label;
+      return formatShellText(version ? "{version}. Updates arrive through {store}." : "Updates arrive through {store}.", { version: label, store: shellText(store) });
+    },
   );
   if (!store) {
-    const note = el("p", "settings-note", state.updateNote);
+    const note = localizeShellComputed(el("p", "settings-note"), updateMessage);
     body.append(note, updateControls(() => renderSettings()));
     const askChannel = window.odm.updateChannel;
     const setChannel = window.odm.setUpdateChannel;
@@ -188,7 +199,7 @@ function appSection(): HTMLElement {
             betaUpdates = next;
             void setChannel(next ? "beta" : "stable").then(() => {
               state.updateStatus = null;
-              state.updateNote = next ? "Beta updates are on." : "Back on stable releases. This build stays until a stable one passes it.";
+              state.updateNote = () => shellText(next ? "Beta updates are on." : "Back on stable releases. This build stays until a stable one passes it.");
               if (state.screenName === "settings") renderSettings();
             });
           }),
@@ -232,7 +243,9 @@ function deviceSection(): HTMLElement | null {
     local.firstRun
       ? "Not started yet. Start it from the home screen."
       : local.username
-        ? `Playing as ${local.username}.${local.lanOrigin ? ` On your Wi-Fi at ${local.lanOrigin}.` : ""}`
+        ? () => local.lanOrigin
+          ? formatShellText("Playing as {username}. On your Wi-Fi at {origin}.", { username: local.username, origin: local.lanOrigin })
+          : formatShellText("Playing as {username}.", { username: local.username })
         : "",
   );
   if (local.firstRun) return card;
@@ -269,7 +282,7 @@ function deviceSection(): HTMLElement | null {
       });
   }
   const share = el("div", "settings-share");
-  share.append(el("span", "settings-label", isAndroid ? "Share online" : "Sharing"));
+  share.append(shellElement("span", "settings-label", isAndroid ? "Share online" : "Sharing"));
   share.append(
     local.state === "running"
       ? shareRow()
@@ -297,7 +310,7 @@ const transfer: {
   busy: boolean;
   // What the world's server says it is doing, updated in place.
   phase: string;
-  phaseText: Text | null;
+  phaseText: HTMLElement | null;
   repaint: (() => void) | null;
   shown: TransferNote | null;
 } = { note: { kind: "none" }, busy: false, phase: "", phaseText: null, repaint: null, shown: null };
@@ -306,7 +319,7 @@ const transfer: {
 // stands, without a repaint.
 export function worldTransferPhase(phase: string): void {
   transfer.phase = phase;
-  if (transfer.phaseText) transfer.phaseText.data = ` ${phase}...`;
+  if (transfer.phaseText) localizeShellComputed(transfer.phaseText, () => ` ${shellText(phase)}...`);
 }
 
 function transferNote(note: TransferNote): HTMLElement[] {
@@ -315,7 +328,7 @@ function transferNote(note: TransferNote): HTMLElement[] {
       return [];
     case "working": {
       const line = el("p", "hint memory-working");
-      transfer.phaseText = document.createTextNode(` ${transfer.phase || (note.action === "export" ? "Packing your world" : "Opening the file")}...`);
+      transfer.phaseText = localizeShellComputed(el("span"), () => ` ${shellText(transfer.phase || (note.action === "export" ? "Packing your world" : "Opening the file"))}...`);
       line.append(spinner(), transfer.phaseText);
       return [line, shellElement("p", "hint", "Keep the app open until this finishes.")];
     }
@@ -334,7 +347,7 @@ function transferNote(note: TransferNote): HTMLElement[] {
       actions.append(replace, cancel);
       const lines = [
         shellElement("p", "", "Replace your world with this one?"),
-        el("p", "hint", describePreview(note.preview)),
+        localizeShellComputed(el("p", "hint"), () => describePreview(note.preview, currentShellLanguage(), formatShellText)),
         shellElement("p", "hint", "Everything in your world now is replaced. It stays on this device, set aside, until your next import."),
       ];
       if (isGameShowing()) {
@@ -445,7 +458,7 @@ function switchButton(initial: boolean, onChange: (next: boolean) => void): HTML
   const btn = el("button", on ? "toggle on" : "toggle");
   btn.type = "button";
   btn.setAttribute("aria-pressed", String(on));
-  const label = document.createTextNode(on ? "On" : "Off");
+  const label = shellElement("span", "", on ? "On" : "Off");
   const track = el("span", "track");
   track.append(el("span", "knob"));
   btn.append(label, track);
@@ -453,7 +466,7 @@ function switchButton(initial: boolean, onChange: (next: boolean) => void): HTML
     on = !on;
     btn.classList.toggle("on", on);
     btn.setAttribute("aria-pressed", String(on));
-    label.data = on ? "On" : "Off";
+    localizeShellText(label, on ? "On" : "Off");
     onChange(on);
   });
   return btn;
@@ -533,8 +546,8 @@ function signInsSection(): HTMLElement | null {
 type TroubleNote =
   | { kind: "none" }
   | { kind: "working"; what: string }
-  | { kind: "done"; text: string }
-  | { kind: "error"; message: string }
+  | { kind: "done"; text: string | (() => string) }
+  | { kind: "error"; message: ShellMessage }
   // The reset's question, with the typed word that answers it.
   | { kind: "reset-confirm" };
 
@@ -561,9 +574,9 @@ function troubleNote(note: TroubleNote): HTMLElement[] {
       return [line];
     }
     case "done":
-      return [el("p", "hint", note.text)];
+      return [typeof note.text === "string" ? shellElement("p", "hint", note.text) : localizeShellComputed(el("p", "hint"), note.text)];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => messageText(note.message))];
     case "reset-confirm": {
       const [label, field] = input("", "text");
       label.prepend(localizeShellComputed(el("span"), () => formatShellText("Type {phrase} to confirm", { phrase: RESET_PHRASE })));
@@ -610,8 +623,8 @@ async function checkFiles(): Promise<void> {
   const report = result.report;
   if (!report) setTrouble({ kind: "done", text: "This build carries no list to check against (a development run)." });
   else if (!report.unpacked) setTrouble({ kind: "done", text: "Nothing to check yet: the server files are unpacked the first time you enter your world." });
-  else if (report.missing.length + report.changed.length === 0) setTrouble({ kind: "done", text: `All ${report.listed} server files are present and intact.` });
-  else setTrouble({ kind: "done", text: `Server files ${describeVerify(report)} are wrong. Repair puts them back; your campaigns, pictures and installed worlds are kept.` });
+  else if (report.missing.length + report.changed.length === 0) setTrouble({ kind: "done", text: () => formatShellText("All {count} server files are present and intact.", { count: report.listed }) });
+  else setTrouble({ kind: "done", text: () => formatShellText("Server files {details} are wrong. Repair puts them back; your campaigns, pictures and installed worlds are kept.", { details: describeVerify(report, formatShellText) }) });
 }
 
 async function repairFiles(): Promise<void> {
@@ -624,11 +637,13 @@ async function repairFiles(): Promise<void> {
   } else {
     const found = result.found;
     const wrong = found?.unpacked ? found.missing.length + found.changed.length : 0;
-    const what = wrong
-      ? `Server files ${describeVerify(found)} were wrong and are back in place.`
-      : "The server files are freshly unpacked; nothing was found wrong with them before.";
-    const world = result.started ? "Your world is awake again." : "Your world wakes from the new files the next time you enter it.";
-    setTrouble({ kind: "done", text: `${what} ${world}` });
+    setTrouble({ kind: "done", text: () => {
+      const what = wrong
+        ? formatShellText("Server files {details} were wrong and are back in place.", { details: describeVerify(found, formatShellText) })
+        : shellText("The server files are freshly unpacked; nothing was found wrong with them before.");
+      const world = shellText(result.started ? "Your world is awake again." : "Your world wakes from the new files the next time you enter it.");
+      return `${what} ${world}`;
+    } });
   }
   await refresh();
   if (isGameShowing() ? state.overlayName === "settings" : state.screenName === "settings") renderSettings();
@@ -655,7 +670,7 @@ async function copySummary(): Promise<void> {
   setTrouble(
     copied
       ? { kind: "done", text: "Copied. Paste it into your bug report." }
-      : { kind: "error", message: "The summary could not be copied." },
+      : { kind: "error", message: () => shellText("The summary could not be copied.") },
   );
 }
 
@@ -716,11 +731,10 @@ function troubleshootingSection(): HTMLElement | null {
   const came = state.appInfo?.reset;
   if (came) {
     body.append(
-      el(
-        "p",
-        "hint",
-        `This start set your previous data aside at ${came.aside}.${came.left.length ? ` Left behind, still held open: ${came.left.join(", ")}.` : ""} Bring it back or remove it as the README says.`,
-      ),
+      localizeShellComputed(el("p", "hint"), () => formatShellText(
+        "This start set your previous data aside at {folder}.{left} Bring it back or remove it as the README says.",
+        { folder: came.aside, left: came.left.length ? formatShellText(" Left behind, still held open: {files}.", { files: came.left.join(", ") }) : "" },
+      )),
     );
   }
 

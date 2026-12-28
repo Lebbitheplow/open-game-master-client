@@ -65,14 +65,14 @@ export function harnessDescription(card: HarnessCard, format = formatCopy): stri
     }
     return card.message ?? format("{agent} was not found on this computer.", { agent: card.label });
   }
-  const version = card.version ? `Version ${card.version}. ` : "";
+  const version = card.version ? format("Version {version}. ", { version: card.version }) : "";
   if (harnessNeedsFixing(card)) {
     return `${version}${card.message}`;
   }
-  const lockdown = card.lockdown === "removed" ? "Its own tools are removed" : "Its own tools are boxed in";
-  const plan = card.auth.plan ? ` Signed in (${card.auth.plan}).` : "";
+  const lockdown = format(card.lockdown === "removed" ? "Its own tools are removed; it only touches the table's rules." : "Its own tools are boxed in; it only touches the table's rules.", {});
+  const plan = card.auth.plan ? format(" Signed in ({plan}).", { plan: card.auth.plan }) : "";
   const message = card.message ? ` ${card.message}` : "";
-  return `${version}${lockdown}; it only touches the table's rules.${plan}${message}`;
+  return `${version}${lockdown}${plan}${message}`;
 }
 
 // A program that cannot play the full rules: the Antigravity CLI loads too
@@ -90,8 +90,8 @@ export function listedHarnessCards(statuses: HarnessCard[], currentId: string, a
   return { listed, unlisted: statuses.filter((card) => !listed.includes(card)) };
 }
 
-export function harnessReducedWarning(card: HarnessCard): string {
-  return `${card.label} cannot play the full rules: it holds fewer tools than the table's full set, so it plays on a reduced tool set and rules. Open Game Master does not support or test this, and fights and other rules may not run properly. For real play, choose another program.`;
+export function harnessReducedWarning(card: HarnessCard, format = formatCopy): string {
+  return format("{agent} cannot play the full rules: it holds fewer tools than the table's full set, so it plays on a reduced tool set and rules. Open Game Master does not support or test this, and fights and other rules may not run properly. For real play, choose another program.", { agent: card.label });
 }
 
 // Where the world's picture test saved its map, from the server's answer

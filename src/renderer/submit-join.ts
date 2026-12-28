@@ -4,6 +4,7 @@ export async function submitJoin(
   button: { disabled: boolean },
   error: { textContent: string | null },
   onError?: () => void,
+  translate: (key: string) => string = (key) => key,
 ): Promise<void> {
   button.disabled = true;
   error.textContent = "";
@@ -11,7 +12,7 @@ export async function submitJoin(
   try {
     message = await open();
   } catch {
-    message = "Could not open that invitation. Try again.";
+    message = translate("Could not open that invitation. Try again.");
   }
   button.disabled = false;
   if (message) {

@@ -393,6 +393,22 @@ test("the form lists the storyteller models the key offers", async () => {
   assert.deepEqual(h.posted.at(-1), { path: "/api/admin/setup", body: { action: "models", apiKey: "sk-typed", baseUrl: "https://api.openai.com/v1" } });
 });
 
+test("only the shell requests message keys alongside the original summary", async () => {
+  const h = harness({
+    ...SIGNED_IN,
+    adminSettings: { config: { text: { provider: "local", localTextModel: "test-model" } } },
+  });
+  const world = createLocalWorld(h.deps);
+  const plain = await world.aiSaved();
+  const shell = await world.aiSaved({ includeMessageKeys: true });
+  assert.deepEqual(shell.summary, {
+    ...plain.summary,
+    storyLine: { key: "Ollama on this computer tells the story ({model}).", values: { model: "test-model" } },
+    pictureLine: { key: "Painted placeholders until something can paint.", values: {} },
+  });
+  assert.deepEqual(await world.aiSaved(), plain);
+});
+
 test("changing the model keeps the key the device already holds", async () => {
   const h = harness({
     ...SIGNED_IN,

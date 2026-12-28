@@ -204,7 +204,7 @@ function hostOf(url: unknown): string {
 // story, what paints, what reads it aloud ("narration" is only ever the
 // reading aloud, as in the server's own Help). Shown before any change is offered, so
 // Story AI starts from what is set rather than a blank question.
-export function currentAiSummary(body: unknown): SavedAi["summary"] | null {
+export function currentAiSummary(body: unknown, options?: { includeMessageKeys?: boolean }): SavedAi["summary"] | null {
   const config = (body as {
     config?: {
       text?: Record<string, unknown>;
@@ -217,29 +217,32 @@ export function currentAiSummary(body: unknown): SavedAi["summary"] | null {
   const text = config.text;
   const model = typeof text.customModel === "string" ? text.customModel : "";
   const agent = typeof config.harness?.id === "string" ? AGENT_NAMES[config.harness.id] ?? config.harness.id : "";
-  const story =
+  const line = (key: string, values: Record<string, string> = {}) => ({ key, values });
+  const storyLine =
     text.provider === "none"
-      ? "A person runs every table; no AI tells the story."
+      ? line("A person runs every table; no AI tells the story.")
       : text.provider === "harness" && agent
-        ? `${agent} tells the story, on its own sign-in.`
+        ? line("{agent} tells the story, on its own sign-in.", { agent })
         : text.provider === "custom" && isOpenAi(text.customBaseUrl)
-          ? `OpenAI tells the story${model ? ` (${model})` : ""}, on your key.`
+          ? line(model ? "OpenAI tells the story ({model}), on your key." : "OpenAI tells the story, on your key.", { model })
           : text.provider === "custom"
             ? /127\.0\.0\.1|localhost/.test(String(text.customBaseUrl ?? ""))
-              ? `A model on this computer tells the story${model ? ` (${model})` : ""}.`
-              : `${model || "A model"} at ${hostOf(text.customBaseUrl) || "another server"} tells the story.`
+              ? line(model ? "A model on this computer tells the story ({model})." : "A model on this computer tells the story.", { model })
+              : line(model ? "{model} at {host} tells the story." : "A model at {host} tells the story.", { model, host: hostOf(text.customBaseUrl) || "another server" })
             : text.provider === "local"
-              ? `Ollama on this computer tells the story${typeof text.localTextModel === "string" && text.localTextModel ? ` (${text.localTextModel})` : ""}.`
-              : "Not chosen yet.";
+              ? typeof text.localTextModel === "string" && text.localTextModel
+                ? line("Ollama on this computer tells the story ({model}).", { model: text.localTextModel })
+                : line("Ollama on this computer tells the story.")
+              : line("Not chosen yet.");
   const backend = config.images?.defaultBackend;
-  const pictures =
+  const pictureLine =
     backend === "comfyui"
-      ? "ComfyUI on this computer paints the pictures."
+      ? line("ComfyUI on this computer paints the pictures.")
       : backend === "openai"
-        ? "OpenAI paints the pictures, on your key."
+        ? line("OpenAI paints the pictures, on your key.")
         : backend === "harness"
-          ? `${agent || "The agent"} paints the pictures.`
-          : "Painted placeholders until something can paint.";
+          ? line(agent ? "{agent} paints the pictures." : "The agent paints the pictures.", { agent })
+          : line("Painted placeholders until something can paint.");
   const tts = config.speech?.ttsProvider;
   const narration =
     tts === "openai"
@@ -249,7 +252,13 @@ export function currentAiSummary(body: unknown): SavedAi["summary"] | null {
         : tts === "off"
           ? "The story is read on screen."
           : "Read aloud when a speech engine is found here.";
-  return { story, pictures, narration };
+  return {
+    story: formatCopy(storyLine.key, storyLine.values),
+    pictures: formatCopy(pictureLine.key, pictureLine.values),
+    narration,
+    // Only the live shell needs the pieces. Keep the plain summary's shape for other readers.
+    ...(options?.includeMessageKeys ? { storyLine, pictureLine } : {}),
+  };
 }
 
 export function savedAiFrom(body: unknown): SavedAi {

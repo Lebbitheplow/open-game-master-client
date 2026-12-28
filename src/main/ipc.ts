@@ -1454,7 +1454,7 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     const token = store.token(LOCAL_SERVER_ID);
     if (!token || !local.origin) return NO_SAVED_AI;
     const settings = await getAdminSettings(local.origin, token).catch(() => null);
-    const summary = currentAiSummary(settings);
+    const summary = currentAiSummary(settings, { includeMessageKeys: true });
     return summary ? { ...savedAiFrom(settings), summary } : savedAiFrom(settings);
   });
 
