@@ -50,11 +50,14 @@ export function isMetDevice(raw: unknown): raw is MetDevice {
   return typeof id === "string" && id.length >= 16 && typeof name === "string" && name !== "" && typeof key === "string" && key.length >= 32;
 }
 
-// A device just met in a move, newest first. One already trusted stays so
-// under its new key; one that was only a question is asked about again.
+// A device just met in a move, newest first. One the player trusts stays so
+// while it holds the key the two already share, which is what a move without
+// a code goes by. A move by code hands out a new key, and whoever took the
+// world says themselves which device they are: that is asked about again, or
+// anybody who once learned a trusted device's id could stand in for it.
 export function meet(devices: readonly RememberedDevice[], met: MetDevice): RememberedDevice[] {
   const known = devices.find((device) => device.id === met.id);
-  const next = { id: met.id, name: met.name, key: met.key, trusted: known?.trusted ?? false };
+  const next = { id: met.id, name: met.name, key: met.key, trusted: known?.trusted === true && known.key === met.key };
   return [next, ...devices.filter((device) => device.id !== met.id)].slice(0, DEVICES_KEPT);
 }
 

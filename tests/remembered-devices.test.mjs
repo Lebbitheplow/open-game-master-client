@@ -23,12 +23,15 @@ const NOW = Date.UTC(2026, 11, 28, 20);
 const device = (n, over = {}) => ({ id: `device-${n}-0123456789`, name: `Device ${n}`, key: KEY, trusted: true, ...over });
 const MIN = 60_000;
 
-test("a met device is a question until the player says it is theirs, and stays theirs under a new key", () => {
+test("a met device is a question until the player says it is theirs, and again when it comes under a new key", () => {
   let devices = meet([], device(1));
   assert.equal(devices[0].trusted, false);
   devices = devices.map((entry) => ({ ...entry, trusted: true }));
-  devices = meet(devices, { ...device(1), name: "Renamed", key: "n".repeat(32) });
-  assert.deepEqual(devices, [{ id: device(1).id, name: "Renamed", key: "n".repeat(32), trusted: true }]);
+  devices = meet(devices, { ...device(1), name: "Renamed" });
+  assert.deepEqual(devices, [{ id: device(1).id, name: "Renamed", key: KEY, trusted: true }]);
+  // Somebody handed a world by code, who names a device of the player's.
+  devices = meet(devices, { ...device(1), key: "n".repeat(32) });
+  assert.deepEqual(devices.map(({ key, trusted }) => ({ key, trusted })), [{ key: "n".repeat(32), trusted: false }]);
   for (let n = 2; n < 12; n += 1) devices = meet(devices, device(n));
   assert.equal(devices.length, DEVICES_KEPT);
   assert.equal(parseDevices([device(1), { id: "x" }, { ...device(2), key: "" }, null]).length, 1);
