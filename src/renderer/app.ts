@@ -21,8 +21,10 @@ import { renderHome } from "./home.js";
 import { aiProgress, renderLocalAi } from "./local-ai.js";
 import { openOffer } from "./offer-open.js";
 import { connectServer, renderAdd, renderAuth } from "./servers.js";
-import { escapeInGame, gameBack, isGameShowing, preloadGame, tryOpenNative } from "./game-screen.js";
+import { escapeInGame, gameBack, isGameShowing, mountedHostId, preloadGame, tryOpenNative } from "./game-screen.js";
 import { checkPendingShare, closeShareSheet, isShareSheetOpen, resumeShareIfWaiting, showShare } from "./share-in.js";
+import { renderMovedWorld } from "./local.js";
+import { moveWorldBusy, movedChanged, worldMoveChanged, worldMovePhase } from "./move-world.js";
 import { renderSettings, worldTransferPhase } from "./settings.js";
 import { refresh, refreshFeed, state, tunnelWatchers } from "./state.js";
 import { closeSteamOffer, isSteamOfferOpen, maybeOfferSteam } from "./steam.js";
@@ -68,6 +70,24 @@ function rerenderLive(): void {
   else if (state.screenName === "settings") renderSettings();
 }
 
+// Somebody at this device is not at the other one, which spares the app
+// looking for its asks (src/shared/remembered-devices.ts).
+let usedAt = 0;
+for (const kind of ["pointerdown", "keydown", "wheel"]) {
+  window.addEventListener(
+    kind,
+    () => {
+      if (Date.now() - usedAt < 5_000) return;
+      usedAt = Date.now();
+      window.odm.deviceUsed?.();
+    },
+    { capture: true, passive: true },
+  );
+}
+
+// Whether the screen shown was painted with a move on.
+let movePainted = false;
+
 window.odm.onEvent((event) => {
   if (event.kind === "show-manager") {
     if (event.notice) showShellToast(event.notice);
@@ -81,12 +101,27 @@ window.odm.onEvent((event) => {
   } else if (event.kind === "local-status") {
     state.local = event.status;
     rerenderLive();
+    movedChanged();
   } else if (event.kind === "tunnel-status") {
     state.tunnel = event.status;
     for (const watcher of tunnelWatchers) watcher();
     rerenderLive();
   } else if (event.kind === "world-transfer") {
     worldTransferPhase(event.phase);
+    worldMovePhase(event.phase);
+  } else if (event.kind === "world-move") {
+    worldMoveChanged(event.status);
+    // Another device asked for the world: whatever this one shows of it is
+    // about to be the copy left behind. A table on somebody else's server
+    // is not.
+    if (event.status.to && event.status.state === "preparing" && state.screenName !== "local-moved" && (!isGameShowing() || mountedHostId() === "local")) {
+      renderMovedWorld("");
+    }
+    // The share row on the open screen follows whether a move is on.
+    if (movePainted !== moveWorldBusy()) {
+      movePainted = moveWorldBusy();
+      rerenderLive();
+    }
   } else if (event.kind === "home-feed") {
     state.feed = event.feed;
     rerenderHome();

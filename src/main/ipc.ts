@@ -82,9 +82,11 @@ import {
 import { enterLocalWorld, nameOwner, type LocalEntry, type LocalOwnerDeps } from "./local-owner";
 import { WORLD_WAKING_SLOWLY } from "../shared/own-world";
 import { commitWorldImport, discardWorldTransfer, exportFileName, runWorldJob } from "../shared/world-transfer";
+import { createWorldMove } from "../shared/world-move";
+import { LOOK_TICK_MS, computerName, createAskWatch, meet, viewDevice } from "../shared/remembered-devices";
 import { LOCAL_SERVER_ID, type ServerStore, type StoredServer } from "./servers";
 import { prepareRemoteConnection } from "./remote-preparation";
-import { dropTables, ownedTableCodes, publishTables, resolveTable } from "./table-registry";
+import { dropMoveAddress, dropTables, ownedTableCodes, publishTables, putMoveAddress, resolveTable } from "./table-registry";
 import { createPublicUrlSync, shareAsAnnounced } from "./public-url-sync";
 import { portalEligible } from "../shared/portal-logic";
 import { relocateWorld } from "../shared/relocate";
@@ -194,8 +196,12 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   };
 
   const localHasAccount = (): boolean => store.token(LOCAL_SERVER_ID) !== null;
-  const localStatus = (): LocalStatus =>
-    local.status(localHasAccount(), store.get(LOCAL_SERVER_ID)?.username ?? "");
+  const localStatus = (): LocalStatus => ({
+    ...local.status(localHasAccount(), store.get(LOCAL_SERVER_ID)?.username ?? ""),
+    movedAt: store.worldMovedAt(),
+    movedTo: store.worldMovedTo(),
+    devices: store.devices().map(viewDevice),
+  });
 
   // The "Switch server" entry the game's account menu shows inside the app
   // (src/preload/game.ts): drop the world's view and land on the server list.
@@ -504,11 +510,14 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     refusedCodes = next;
     if (changed && localPageShowing()) win.sendToGame("odm:share-status", shellShareStatus());
   };
+  // A tunnel opened to move the world is not a share: the room codes stay
+  // offline until it is decided (src/shared/world-move.ts).
+  let codesHeld = false;
   const syncPublicUrl = createPublicUrlSync({
     token: () => store.token(LOCAL_SERVER_ID),
     origin: () => local.origin,
     lanOrigin: () => local.lanOrigin,
-    status: () => tunnel.status(),
+    status: () => (codesHeld ? { state: "stopped", url: "" } : tunnel.status()),
     patch: patchAdminSettings,
     owned: ownedTableCodes,
     publish: publishTables,
@@ -798,7 +807,17 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     announcing = false;
     if (localPageShowing()) win.sendToGame("odm:share-status", shellShareStatus());
   };
+  // A world on its way to another device, or already there, is not shared
+  // from this one: friends' codes would lead back to the copy left behind.
+  const notForSharing = (): string =>
+    worldMove.busy()
+      ? "Your world is being moved to another device."
+      : store.worldMovedAt()
+        ? "Your world moved to another device. Open it here first to play this copy."
+        : "";
   const startSharing = async (): Promise<Result<{ tunnel: TunnelStatus }>> => {
+    const refused = notForSharing();
+    if (refused) return fail(new Error(refused));
     announcing = true;
     try {
       await local.start();
@@ -852,7 +871,10 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       return fail(err);
     }
   };
-  shellIpc.handle("share:lan-start", () => setLanSharing(true));
+  shellIpc.handle("share:lan-start", () => {
+    const refused = notForSharing();
+    return refused ? fail(new Error(refused)) : setLanSharing(true);
+  });
   shellIpc.handle("share:lan-stop", () => setLanSharing(false));
 
   // The same switch for the game page's preload (src/preload/game.ts), only
@@ -1427,26 +1449,122 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   // Swaps the checked world in, then restarts it and signs its owner in
   // with a password the app makes and keeps, the way a new world's profile
   // is made: the archive never carries one.
+  const adoptWorld = async (
+    commit: (request: ReturnType<typeof worldRequest>, ownerPassword: string) => Promise<{ owner: string }>,
+  ): Promise<string> => {
+    const secret = randomBytes(24).toString("base64url");
+    const token = await localSession();
+    transferPhase("Swapping your world in");
+    const { owner } = await commit(worldRequest(local.origin, token), secret);
+    transferPhase("Restarting your world");
+    await local.restart();
+    // The pages of the world it replaced (their session, their storage)
+    // belong to that world.
+    await clearPartition(partitionFor(LOCAL_SERVER_ID));
+    adoptLocalGrant(await loginForToken(local.origin, owner, secret), secret);
+    win.sendEvent({ kind: "local-status", status: localStatus() });
+    return owner;
+  };
   shellIpc.handle("local:import-commit", async () => {
     try {
       if (!pendingImport) throw new Error("Pick a world file first.");
-      const secret = randomBytes(24).toString("base64url");
-      const token = await localSession();
-      transferPhase("Swapping your world in");
-      const { owner } = await commitWorldImport(worldRequest(local.origin, token), pendingImport, secret);
-      pendingImport = "";
-      transferPhase("Restarting your world");
-      await local.restart();
-      // The pages of the world it replaced (their session, their storage)
-      // belong to that world.
-      await clearPartition(partitionFor(LOCAL_SERVER_ID));
-      adoptLocalGrant(await loginForToken(local.origin, owner, secret), secret);
-      win.sendEvent({ kind: "local-status", status: localStatus() });
+      const owner = await adoptWorld(async (request, secret) => {
+        const done = await commitWorldImport(request, pendingImport, secret);
+        pendingImport = "";
+        store.setWorldMovedAt("");
+        return done;
+      });
       return { ok: true, owner };
     } catch (err) {
       return fail(err);
     }
   });
+
+  // The same by code, straight to or from another device.
+  const worldMove = createWorldMove({
+    async session() {
+      const token = await localSession();
+      return { origin: local.origin, request: worldRequest(local.origin, token) };
+    },
+    lan: {
+      shared: async () => local.sharedOnLan,
+      async share(on) {
+        const done = await setLanSharing(on);
+        if (!done.ok) throw new Error(done.error);
+      },
+      origin: async () => local.lanOrigin,
+    },
+    tunnel: {
+      running: () => tunnel.status().state === "running",
+      async start() {
+        const now = await tunnel.start(Number(new URL(local.origin).port));
+        if (now.state !== "running") throw new Error(now.error || "Sharing failed.");
+        return now.url;
+      },
+      async stop() {
+        await tunnel.stop();
+        await syncPublicUrl();
+      },
+    },
+    codes: {
+      async hold(on) {
+        codesHeld = on;
+        await syncPublicUrl();
+      },
+      owned: async (origin) => ownedTableCodes(origin, store.token(LOCAL_SERVER_ID) ?? ""),
+      secretFor: async (code) => store.tableSecret(code),
+      keep: async (secrets) => store.keepTableSecrets(secrets),
+      letGo: async () => store.setPublishedCodes([]),
+    },
+    registry: { put: putMoveAddress, drop: dropMoveAddress, resolve: resolveTable },
+    async setMovedAt(iso, to) {
+      store.setWorldMovedAt(iso, to);
+      win.sendEvent({ kind: "local-status", status: localStatus() });
+    },
+    devices: {
+      self: async () => ({ id: store.deviceId(), name: computerName(os.hostname(), ctx.deck?.device === true) }),
+      trusted: async (id) => store.devices().find((device) => device.id === id && device.trusted) ?? null,
+      async meet(device) {
+        store.setDevices(meet(store.devices(), device));
+        win.sendEvent({ kind: "local-status", status: localStatus() });
+      },
+    },
+    adopt: adoptWorld,
+    randomSecret: () => randomBytes(24).toString("base64url"),
+    emit: (status) => win.sendEvent({ kind: "world-move", status }),
+    onPhase: transferPhase,
+  });
+  shellIpc.handle("move:status", () => worldMove.status());
+  shellIpc.handle("move:start", () => worldMove.start());
+  shellIpc.handle("move:cancel", () => worldMove.cancel());
+  shellIpc.handle("move:arrived", () => worldMove.arrived());
+  shellIpc.handle("move:keep-copy", () => worldMove.keepCopy());
+  shellIpc.handle("move:find", (_event, code: unknown) => worldMove.find(code));
+  shellIpc.handle("move:take", () => worldMove.take());
+  shellIpc.handle("move:leave", () => worldMove.leave());
+  shellIpc.handle("move:bring", (_event, id: unknown) => worldMove.bring(String(id)));
+  shellIpc.handle("move:trust", (_event, id: unknown, yes: unknown) => {
+    const devices = store.devices();
+    store.setDevices(yes === true ? devices.map((device) => (device.id === id ? { ...device, trusted: true } : device)) : devices.filter((device) => device.id !== id));
+    win.sendEvent({ kind: "local-status", status: localStatus() });
+  });
+
+  // A remembered device may ask for the world while it is here.
+  let lastUsed = Date.now();
+  const askWatch = createAskWatch({
+    answering: async () => (store.worldMovedAt() || !localHasAccount() || worldMove.busy() ? [] : store.devices().filter((device) => device.trusted)),
+    lastUsed: () => lastUsed,
+    resolve: resolveTable,
+    async onAsk(device, nonce) {
+      // The world's own page would be left on a world that is going.
+      if (localPageShowing()) win.showManager();
+      await worldMove.start({ device, nonce });
+    },
+  });
+  ipcMain.on("device:used", () => (lastUsed = Date.now()));
+  app.on("browser-window-blur", () => (lastUsed = Date.now()));
+  app.on("browser-window-focus", () => void askWatch.poke());
+  setInterval(() => void askWatch.tick(), LOOK_TICK_MS).unref();
 
   shellIpc.handle("local:import-cancel", async () => {
     pendingImport = "";

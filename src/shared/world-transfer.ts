@@ -30,7 +30,7 @@ export interface WorldPreview {
 }
 
 export interface WorldJob {
-  kind: "export" | "check";
+  kind: "export" | "check" | "receive";
   phase: string;
   done: boolean;
   error: string;
@@ -55,14 +55,15 @@ function refusal(status: number, data: unknown, fallback: string): Error {
 
 export async function runWorldJob(
   request: WorldRequest,
-  start: { action: "export" } | { action: "check"; name: string },
+  start: { action: "export" } | { action: "check"; name: string } | { action: "move-take"; name: string },
   onPhase: (phase: string) => void,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => number = Date.now,
+  giveUpMs = GIVE_UP_MS,
 ): Promise<WorldJob> {
   const started = await request("POST", start);
   if (started.status >= 400) throw refusal(started.status, started.data, "The world could not be moved.");
-  const deadline = now() + GIVE_UP_MS;
+  const deadline = now() + giveUpMs;
   let last = "";
   for (;;) {
     const reply = await request("GET");

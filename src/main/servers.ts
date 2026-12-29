@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { HomeCache } from "../shared/home-feed-logic";
 import { parseDeckChoice, type DeckChoice } from "../shared/deck";
+import { parseDevices, type RememberedDevice } from "../shared/remembered-devices";
 import type { ServerSummary, UpdateChannel } from "../shared/types";
 
 // The reserved id for the bundled offline server's account entry. Its origin
@@ -69,6 +70,16 @@ interface RegistryFile {
   // registry. Kept so the same code can be pointed at next session's
   // address; nobody else can move a table this shell claimed.
   tableSecrets?: Record<string, string>;
+  // When this computer's world was moved to another device; absent while it
+  // is at home here.
+  worldMovedAt?: string;
+  // The id of the device it went to, where that is known.
+  worldMovedTo?: string;
+  // This install, to the player's other devices, and those it met in a move
+  // (src/shared/remembered-devices.ts). A key fetches a whole world, so it
+  // is sealed as the tokens are.
+  deviceId?: string;
+  devices?: { id: string; name: string; keyCipher: string; trusted: boolean }[];
   // Room codes this shell last pointed at a public address. Persisted so a
   // crash or a plain quit can still take them offline on the next start,
   // rather than leaving a friend's code pointing at a dead address.
@@ -601,6 +612,52 @@ export class ServerStore {
     registry.tableSecrets = { ...(registry.tableSecrets ?? {}), [key]: secret };
     this.save(registry);
     return secret;
+  }
+
+  // The secrets that came with a world moved here: its room codes answer to
+  // this computer now.
+  keepTableSecrets(secrets: Record<string, string>): void {
+    const registry = this.load();
+    registry.tableSecrets = { ...(registry.tableSecrets ?? {}), ...secrets };
+    this.save(registry);
+  }
+
+  worldMovedAt(): string {
+    return this.load().worldMovedAt ?? "";
+  }
+
+  worldMovedTo(): string {
+    return this.load().worldMovedTo ?? "";
+  }
+
+  setWorldMovedAt(iso: string, to = ""): void {
+    const registry = this.load();
+    if (iso) registry.worldMovedAt = iso;
+    else delete registry.worldMovedAt;
+    if (iso && to) registry.worldMovedTo = to;
+    else delete registry.worldMovedTo;
+    this.save(registry);
+  }
+
+  deviceId(): string {
+    const registry = this.load();
+    if (!registry.deviceId) {
+      registry.deviceId = randomUUID();
+      this.save(registry);
+    }
+    return registry.deviceId;
+  }
+
+  // One whose key cannot be read any more (another keychain) is as good as
+  // forgotten; the next move by code brings a new one.
+  devices(): RememberedDevice[] {
+    return parseDevices((this.load().devices ?? []).map(({ keyCipher, ...device }) => ({ ...device, key: this.crypt.decrypt(keyCipher) ?? "" })));
+  }
+
+  setDevices(devices: readonly RememberedDevice[]): void {
+    const registry = this.load();
+    registry.devices = devices.map(({ id, name, key, trusted }) => ({ id, name, trusted, keyCipher: this.crypt.encrypt(key) }));
+    this.save(registry);
   }
 
   // The room code an entry was just joined through, kept newest first.

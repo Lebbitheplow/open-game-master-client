@@ -10,6 +10,7 @@ import { badge, copyText, el, spinner } from "./dom.js";
 import { tryOpenNativeLocal } from "./game-screen.js";
 import { renderHome } from "./home.js";
 import { startGuidedSetup } from "./local-ai.js";
+import { bringFrom, keepCopy, moveSeen, moveWorldBody, moveWorldBusy, whereItWent } from "./move-world.js";
 import { renderSettings } from "./settings.js";
 import type { TunnelStatus } from "../shared/types.js";
 import { isAndroid, localPlayAt, refresh, state } from "./state.js";
@@ -17,6 +18,11 @@ import { isAndroid, localPlayAt, refresh, state } from "./state.js";
 // Opens the device world, starting it first when it sleeps. path is the
 // page to land on ("" for the world's root).
 export async function playLocal(btn: HTMLButtonElement | null, path = ""): Promise<void> {
+  // The copy a move left behind opens only on purpose.
+  if (state.local.movedAt || moveWorldBusy()) {
+    renderMovedWorld(path);
+    return;
+  }
   if (btn) btn.disabled = true;
   // The app's own screens once the world has a profile; the first run and
   // a lapsed sign-in go through the shell's own flow below.
@@ -58,6 +64,46 @@ export async function playLocal(btn: HTMLButtonElement | null, path = ""): Promi
   } else {
     renderLocalTrouble(result.error, path);
   }
+}
+
+// The world is on another device, on its way there, or coming back. `path`
+// is where "open this copy" and "open" lead.
+export function renderMovedWorld(path: string): void {
+  state.screenName = "local-moved";
+  moveSeen();
+  const goHome = (): void => {
+    moveSeen();
+    void refresh().then(() => renderHome());
+  };
+  const rest = (): HTMLElement[] => {
+    const choices = el("div", "transfer-actions");
+    if (!state.local.movedAt) {
+      choices.append(shellButton("primary", "Open", (btn) => (moveSeen(), void playLocal(btn, path)), "play"), shellButton("secondary", "Home", goHome));
+      return [choices];
+    }
+    const there = whereItWent();
+    if (there?.trusted) choices.append(shellButton("primary", "Bring it back here", () => void bringFrom(there.id, there.name), "download"));
+    choices.append(
+      shellButton(there?.trusted ? "secondary" : "primary", "Home", goHome),
+      shellButton("secondary", "Open this copy anyway", (btn) => {
+        btn.disabled = true;
+        moveSeen();
+        void keepCopy().then(() => playLocal(null, path));
+      }),
+    );
+    return [choices];
+  };
+  const title = (): string => {
+    const there = whereItWent();
+    if (moveWorldBusy()) return shellText("Your world is on its way");
+    if (!state.local.movedAt) return shellText("Your world is here");
+    return there ? formatShellText("Your world is on {name}", { name: there.name }) : shellText("Your world is on another device");
+  };
+  const heading = intro(title, "");
+  const face = heading.querySelector<HTMLElement>(".gold-face");
+  const body = moveWorldBody(rest, goHome, () => face && localizeShellComputed(face, title));
+  show("narrow", backLink("Home", goHome), heading, formCard(body));
+  body.querySelector<HTMLElement>(".transfer-actions button")?.focus();
 }
 
 function renderLocalTrouble(message: string, path: string): void {
@@ -111,6 +157,12 @@ function qrPanel(url: string): HTMLElement {
 export function shareRow(): HTMLElement {
   const row = el("div", "hero-actions stacked share-row");
   const tunnel = state.tunnel;
+  // The tunnel a move opens is not a share, and a world that left is not
+  // shared from here.
+  if (moveWorldBusy() || state.local.movedAt) {
+    row.append(shellElement("span", "status-line", state.local.movedAt ? "Your world is on another device. Share it from there." : "Off while your world is being moved."));
+    return row;
+  }
   if (tunnel.state === "running") {
     const sharing = badge("", true);
     sharing.append(shellElement("span", "", "Shared online"));

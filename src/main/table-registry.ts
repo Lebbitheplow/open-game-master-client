@@ -107,6 +107,24 @@ export async function dropTables(input: {
   return failed;
 }
 
+// Where this device is while its world waits to be moved to another one
+// (src/shared/world-move.ts), under the name the move's code leads to. It
+// sits in the same registry as the room codes and is dropped at the end.
+export async function putMoveAddress(lookup: string, secret: string, url: string): Promise<boolean> {
+  const endpoint = tableEndpoint(brokerBase(), lookup);
+  const response = await send(endpoint, {
+    method: "PUT",
+    headers: await signedHeaders("PUT", endpoint, { "content-type": "application/json", "x-table-secret": secret }),
+    body: JSON.stringify({ url }),
+  });
+  return response?.ok === true;
+}
+
+export async function dropMoveAddress(lookup: string, secret: string): Promise<void> {
+  const endpoint = tableEndpoint(brokerBase(), lookup);
+  await send(endpoint, { method: "DELETE", headers: await signedHeaders("DELETE", endpoint, { "x-table-secret": secret }) });
+}
+
 // Where a table is right now, or "" when no host has it online.
 export async function resolveTable(code: string): Promise<string> {
   const endpoint = tableEndpoint(brokerBase(), code);
