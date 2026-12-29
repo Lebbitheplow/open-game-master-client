@@ -510,7 +510,7 @@ h3:where(:not(.game-root *)) { font-size: 1rem; }
 p:where(:not(.game-root *)) { margin: 0; }
 p.sub { color: var(--ink-400); font-size: 0.95rem; margin: 0.4rem 0 1.25rem; text-wrap: pretty; }
 p.hint { color: var(--ink-500); font-size: 0.82rem; margin: 0.75rem 0 0; line-height: 1.5; }
-p.hint.warn { color: #fcd34d; margin: 0 0 0.75rem; animation: fade-up 320ms var(--ease-snap) both; }
+p.hint.warn { color: var(--gold-300); margin: 0 0 0.75rem; animation: fade-up 320ms var(--ease-snap) both; }
 /* The key door's "Get a ... key": gold like the server wizard's link, and a
    finger's height, since it is the next step for someone with no key yet. */
 a.key-link { display: inline-flex; align-items: center; min-height: 2.5rem; color: var(--gold-300); font-size: 0.85rem; text-underline-offset: 3px; }
