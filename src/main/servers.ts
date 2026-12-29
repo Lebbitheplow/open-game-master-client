@@ -69,6 +69,9 @@ interface RegistryFile {
   // registry. Kept so the same code can be pointed at next session's
   // address; nobody else can move a table this shell claimed.
   tableSecrets?: Record<string, string>;
+  // When this computer's world was moved to another device; absent while it
+  // is at home here.
+  worldMovedAt?: string;
   // Room codes this shell last pointed at a public address. Persisted so a
   // crash or a plain quit can still take them offline on the next start,
   // rather than leaving a friend's code pointing at a dead address.
@@ -601,6 +604,25 @@ export class ServerStore {
     registry.tableSecrets = { ...(registry.tableSecrets ?? {}), [key]: secret };
     this.save(registry);
     return secret;
+  }
+
+  // The secrets that came with a world moved here: its room codes answer to
+  // this computer now.
+  keepTableSecrets(secrets: Record<string, string>): void {
+    const registry = this.load();
+    registry.tableSecrets = { ...(registry.tableSecrets ?? {}), ...secrets };
+    this.save(registry);
+  }
+
+  worldMovedAt(): string {
+    return this.load().worldMovedAt ?? "";
+  }
+
+  setWorldMovedAt(iso: string): void {
+    const registry = this.load();
+    if (iso) registry.worldMovedAt = iso;
+    else delete registry.worldMovedAt;
+    this.save(registry);
   }
 
   // The room code an entry was just joined through, kept newest first.

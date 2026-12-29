@@ -1633,12 +1633,16 @@ html[data-theme="light"] .tt-first > .topbar.tt-header :is(.wordmark, .brand-mar
 .memory-line { animation: fade-up 240ms var(--ease-snap) both; }
 .memory-line.settled { animation: none; }
 .memory-line p { margin: 0; }
-.memory-line > * + * { margin-top: 0.6rem; }
+.memory-line > * + *, .memory-line > p:not(:first-child) { margin-top: 0.6rem; }
 .memory-working { display: flex; align-items: center; gap: 0.5rem; }
 /* Narration and sound: a Kokoro start command, copied whole. */
 .media-command { display: block; margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink-400); overflow-wrap: anywhere; }
 /* Move your world: the import question's two answers, side by side. */
 .transfer-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+/* The code of a move, read off one screen and typed on another. */
+.move-code { font-family: var(--font-mono); font-size: clamp(1.25rem, 6vw, 1.75rem); letter-spacing: 0.08em; text-align: center; color: var(--gold-200); user-select: all; }
+.move-form { display: grid; gap: 0.6rem; }
+.move-form input { font-family: var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
 @media (prefers-reduced-motion: reduce) {
   .memory-line { animation: none; }
 }

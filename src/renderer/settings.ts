@@ -22,6 +22,7 @@ import { isGameShowing, mountAppearance, mountDeviceSettings } from "./game-scre
 import { offlineToggle, openOnPrimaryHost, renderHome } from "./home.js";
 import { GUIDE_URL, renderHelp } from "./help.js";
 import { openLocal, shareRow } from "./local.js";
+import { moveWorldBusy, moveWorldOffered, moveWorldRows } from "./move-world.js";
 import { renderLocalAi } from "./local-ai.js";
 import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellText, type ShellMessage } from "./shell-language.js";
 import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
@@ -419,10 +420,17 @@ function transferSection(): HTMLElement | null {
   const { card, body } = section(
     "download",
     "Move your world",
-    "AI keys and sign-ins stay behind: enter your AI key again on the new device.",
+    "AI keys stay behind: enter yours again on the new device. A file leaves everyone's sign-ins behind too.",
   );
   const exportButton = button("secondary", "Export world", () => void exportWorld(), "download");
   const importButton = button("secondary", "Import world", () => void pickWorld(), "upload");
+  const gate = (): void => {
+    exportButton.disabled = transfer.busy || state.local.firstRun || moveWorldBusy();
+    importButton.disabled = transfer.busy || moveWorldBusy();
+  };
+  // By code first: the file is for a device that is not at hand.
+  const byCode = moveWorldOffered() ? moveWorldRows(row, () => !transfer.busy, gate) : null;
+  if (byCode) body.append(...byCode.nodes);
   body.append(
     row("Every campaign, account, picture and narration in one file", exportButton),
     row("Replace this world with one from a file", importButton),
@@ -433,8 +441,8 @@ function transferSection(): HTMLElement | null {
 
   let shownNote: TransferNote | null = null;
   const paint = (): void => {
-    exportButton.disabled = transfer.busy || state.local.firstRun;
-    importButton.disabled = transfer.busy;
+    gate();
+    byCode?.paint();
     if (shownNote === transfer.note) return;
     shownNote = transfer.note;
     const nodes = transferNote(transfer.note);

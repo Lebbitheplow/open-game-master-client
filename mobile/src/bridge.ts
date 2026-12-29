@@ -60,6 +60,7 @@ import {
   tableLookupOrigins,
 } from "../../src/shared/home-feed-logic";
 import { relocateWorld } from "../../src/shared/relocate";
+import { createWorldMove, parseMoveInput } from "../../src/shared/world-move";
 import {
   PORTAL_ORIGIN_COOKIE,
   PORTAL_TOKEN_COOKIE,
@@ -818,6 +819,10 @@ async function loadLocalProfile(): Promise<LocalProfile | null> {
   }
 }
 
+// When this phone's world was moved to another device; absent while it is at
+// home here.
+const WORLD_MOVED_KEY = "odm-world-moved-at";
+
 const localWorld = createLocalWorld({
   plugin: LocalWorld,
   fetchJson,
@@ -852,6 +857,11 @@ const localWorld = createLocalWorld({
   emit,
   randomSecret,
   currentShareUrl: () => shareTunnel.snapshot().url,
+  movedAt: async () => (await Preferences.get({ key: WORLD_MOVED_KEY })).value ?? "",
+  async setMovedAt(iso) {
+    if (iso) await Preferences.set({ key: WORLD_MOVED_KEY, value: iso });
+    else await Preferences.remove({ key: WORLD_MOVED_KEY });
+  },
 });
 
 // ---------- sharing the world on the internet ----------
@@ -1130,6 +1140,9 @@ const shareTunnel = createShareTunnel({
   // reach it, which is why the room codes follow the address from here
   // rather than from either button.
   publish: async (url) => {
+    // A tunnel opened to move the world is not a share: the room codes stay
+    // offline until it is decided (src/shared/world-move.ts).
+    if (url && roomCodesHeld) return;
     await localWorld.publish(url);
     keepRoomCodesPublished(url);
     if (url) await publishRoomCodes(url);
@@ -1139,6 +1152,92 @@ const shareTunnel = createShareTunnel({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => Date.now(),
 });
+
+// Moving the world straight to or from another device with a code
+// (src/shared/world-move.ts), as the desktop does it (src/main/ipc.ts).
+let roomCodesHeld = false;
+const worldMove = createWorldMove({
+  session: () => localWorld.ownerSession(),
+  lan: {
+    shared: async () => (await LocalWorld.status()).sharedOnLan === true,
+    async share(on) {
+      const done = await localWorld.setLanSharing(on);
+      if (!done.ok) throw new Error(done.error);
+    },
+    origin: async () => (await LocalWorld.status()).lanOrigin,
+  },
+  tunnel: {
+    running: () => shareTunnel.snapshot().state === "running",
+    async start() {
+      const now = await shareTunnel.start();
+      if (now.state !== "running") throw new Error(now.error || "Sharing failed.");
+      return now.url;
+    },
+    async stop() {
+      await shareTunnel.stop();
+    },
+  },
+  codes: {
+    async hold(on) {
+      roomCodesHeld = on;
+      const { state, url } = shareTunnel.snapshot();
+      if (on) {
+        keepRoomCodesPublished("");
+        await unpublishRoomCodes();
+      } else if (state === "running") {
+        await localWorld.publish(url);
+        keepRoomCodesPublished(url);
+        await publishRoomCodes(url);
+      }
+    },
+    async owned(origin) {
+      const profile = await loadLocalProfile();
+      return profile?.token ? ownedRoomCodes(origin, profile.token) : [];
+    },
+    secretFor: tableSecretFor,
+    async keep(secrets) {
+      for (const [code, secret] of Object.entries(secrets)) await secretStore.set(`${TABLE_SECRET_PREFIX}${code}`, secret);
+    },
+    async letGo() {
+      publishedCodes = [];
+      await savePublishedCodes([]);
+    },
+  },
+  registry: {
+    async put(lookup, secret, url) {
+      const endpoint = tableEndpoint(DEFAULT_BROKER_URL, lookup);
+      const reply = await fetchJson(endpoint, {
+        method: "PUT",
+        headers: await signedHeaders("PUT", endpoint, { "x-table-secret": secret }),
+        body: { url },
+      });
+      return reply.status >= 200 && reply.status < 300;
+    },
+    async drop(lookup, secret) {
+      const endpoint = tableEndpoint(DEFAULT_BROKER_URL, lookup);
+      await fetchJson(endpoint, { method: "DELETE", headers: await signedHeaders("DELETE", endpoint, { "x-table-secret": secret }) });
+    },
+    resolve: resolveRoomCode,
+  },
+  async setMovedAt(iso) {
+    if (iso) await Preferences.set({ key: WORLD_MOVED_KEY, value: iso });
+    else await Preferences.remove({ key: WORLD_MOVED_KEY });
+    await localWorld.announce();
+  },
+  adopt: (commit) => localWorld.adoptWorld(commit),
+  randomSecret,
+  emit: (status) => emit({ kind: "world-move", status }),
+  onPhase: (phase) => localWorld.phase(phase),
+});
+
+// A world on its way to another device, or already there, is not shared from
+// this one: friends' codes would lead back to the copy left behind.
+async function notForSharing(): Promise<string> {
+  if (worldMove.busy()) return "Your world is being moved to another device.";
+  return (await Preferences.get({ key: WORLD_MOVED_KEY })).value
+    ? "Your world moved to another device. Open it here first to play this copy."
+    : "";
+}
 
 // News from the native side: cloudflared or the Node server leaving, or a
 // stop finishing. The tunnel side lets go of a dead address at once (the
@@ -1177,7 +1276,7 @@ const idleWorld = createIdleStopper({
       nativeWorldOpen: window.odmMountedHostId === LOCAL_HOST_ID,
       webViewOpen: gameWebViewOpen,
       ownWorldLeft: closedOwnWorld,
-      importing: await worldImporting(),
+      importing: worldMove.busy() || (await worldImporting()),
     };
   },
   async stop() {
@@ -1275,6 +1374,11 @@ async function handleShareRequest(request: { action: string; id?: number }): Pro
     return;
   }
   if (request.action === "start") {
+    const refused = await notForSharing();
+    if (refused) {
+      pushShareStatus(id, { ...(await shellShareStatus()), state: "error", error: refused });
+      return;
+    }
     void shareTunnel.start();
     pushShareStatus(id, { ...(await shellShareStatus()), state: "starting", error: "" });
     return;
@@ -1786,7 +1890,9 @@ const bridge: OdmBridge = {
       if (!link) {
         return {
           ok: false,
-          error: "That QR code is not an Open Game Master invite or server address.",
+          error: parseMoveInput(raw)
+            ? "That code moves a world to this device. Scan it from Settings, under Move your world."
+            : "That QR code is not an Open Game Master invite or server address.",
         };
       }
       // A bare address is the same path an invite takes, minus the join. A
@@ -1931,6 +2037,25 @@ const bridge: OdmBridge = {
   localImportPick: () => localWorld.importPick(),
   localImportCommit: () => localWorld.importCommit(),
   localImportCancel: () => localWorld.importCancel(),
+  localMoveStatus: async () => worldMove.status(),
+  localMoveStart: () => worldMove.start(),
+  localMoveCancel: () => worldMove.cancel(),
+  localMoveArrived: () => worldMove.arrived(),
+  localMoveKeepCopy: () => worldMove.keepCopy(),
+  localMoveFind: (code) => worldMove.find(code),
+  localMoveTake: () => worldMove.take(),
+  localMoveLeave: () => worldMove.leave(),
+  async localMoveScan() {
+    try {
+      const result = await CapacitorBarcodeScanner.scanBarcode({ hint: CapacitorBarcodeScannerTypeHint.QR_CODE });
+      const code = String(result.ScanResult ?? "").trim();
+      if (code && !parseMoveInput(code)) return fail(new Error("That QR code does not move a world."));
+      return { ok: true, code };
+    } catch (err) {
+      // Backing out of the scanner is not an error worth showing.
+      return /cancel/i.test(err instanceof Error ? err.message : "") ? { ok: true, code: "" } : fail(err);
+    }
+  },
   // Troubleshooting (Settings), the phone's half: the server files unpacked
   // again with everything the player made kept (WorldRuntime.repair), and
   // the summary for a bug report. The phone's payload carries no manifest,
@@ -1979,6 +2104,8 @@ const bridge: OdmBridge = {
     };
   },
   async shareStart() {
+    const refused = await notForSharing();
+    if (refused) return fail(new Error(refused));
     const status = await shareTunnel.start();
     if (status.state !== "running") return fail(new Error(status.error || "Sharing failed."));
     return { ok: true, tunnel: status };
@@ -1986,7 +2113,10 @@ const bridge: OdmBridge = {
   shareStop: async () => ({ ok: true, tunnel: await shareTunnel.stop() }),
   // The phone's world answers on the phone alone until it is shared on
   // the Wi-Fi, as on the desktop (local-world.ts setLanSharing).
-  lanStart: () => localWorld.setLanSharing(true),
+  async lanStart() {
+    const refused = await notForSharing();
+    return refused ? fail(new Error(refused)) : localWorld.setLanSharing(true);
+  },
   lanStop: () => localWorld.setLanSharing(false),
   localAiScan: async () => fail(new Error("Local AI is desktop-only.")),
   localAiInstall: async () => fail(new Error("Local AI is desktop-only.")),

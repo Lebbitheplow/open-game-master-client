@@ -1,0 +1,458 @@
+import { runWorldJob, type WorldCounts, type WorldRequest } from "./world-transfer";
+
+// Moving the device world straight to the player's other device with a code
+// (the server's src/lib/ops/world-move.ts). The two worlds' servers do the
+// talking; the apps open the way between them and carry the code. Pure over
+// injected I/O, so the desktop's main process and the phone's bridge share
+// it and the tests drive it.
+//
+// The way is the Wi-Fi, a tunnel, or both: the old device opens what it can,
+// and its address goes into the broker's table registry under a name only
+// the code leads to. The QR carries the addresses too, so two devices on one
+// network need no internet.
+//
+// Friends: the campaigns' room codes are taken offline for the length of the
+// move (nobody should walk into a world that is leaving), and the secrets
+// that claim them go across with it. Their apps then find the world at its
+// new device the way they find any world that came back at a new address
+// (relocate.ts), already signed in.
+
+export interface FoundWorld {
+  name: string;
+  nearby: boolean;
+  bytes: number;
+  serverVersion: string;
+  createdAt: string;
+  owner: string;
+  counts: WorldCounts;
+  replaces: { campaigns: number };
+}
+
+export interface WorldMoveStatus {
+  state: "idle" | "preparing" | "ready" | "sending" | "unsure" | "moved" | "expired" | "error";
+  // What is being done while preparing.
+  phase: string;
+  code: string;
+  // What the QR says: the code, and where this device is.
+  link: string;
+  // From where the code works now. The Wi-Fi does not wait for the tunnel,
+  // which can take a minute: "opening" is the one while the other comes up.
+  reach: "anywhere" | "wifi" | "opening";
+  percent: number;
+  error: string;
+}
+
+export const MOVE_IDLE: WorldMoveStatus = {
+  state: "idle",
+  phase: "",
+  code: "",
+  link: "",
+  reach: "opening",
+  percent: 0,
+  error: "",
+};
+
+// While a move is on, the world is neither played nor shared.
+export function moveUnderWay(status: WorldMoveStatus): boolean {
+  return ["preparing", "ready", "sending", "unsure"].includes(status.state);
+}
+
+const CODE = /^[A-HJ-KM-NP-Z2-9]{12}$/;
+
+export function groupMoveCode(code: string): string {
+  return code.replace(/(.{4})(?=.)/g, "$1-");
+}
+
+export function moveLink(code: string, origins: readonly string[]): string {
+  const query = new URLSearchParams({ c: code });
+  for (const origin of origins) query.append("a", origin);
+  return `odm://move?${query}`;
+}
+
+// A code as typed, or the QR's link. The world's server judges the
+// addresses; here they only have to look like some.
+export function parseMoveInput(raw: unknown): { code: string; origins: string[] } | null {
+  if (typeof raw !== "string" || raw.length > 1000) return null;
+  const typed = raw.toUpperCase().replace(/[\s-]/g, "");
+  if (CODE.test(typed)) return { code: typed, origins: [] };
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "odm:" || (url.host || url.pathname.replace(/^\/+/, "")) !== "move") return null;
+  const code = (url.searchParams.get("c") ?? "").toUpperCase();
+  if (!CODE.test(code)) return null;
+  return { code, origins: url.searchParams.getAll("a").filter((origin) => /^https?:\/\/\S+$/.test(origin)).slice(0, 4) };
+}
+
+export interface WorldMoveDeps {
+  // The world awake, and its admin route with the owner's session.
+  session(): Promise<{ origin: string; request: WorldRequest }>;
+  lan: {
+    // Whether the player already shares on the Wi-Fi.
+    shared(): Promise<boolean>;
+    // Restarts the world when it changes.
+    share(on: boolean): Promise<void>;
+    // "" when it is not shared, or there is no network.
+    origin(): Promise<string>;
+  };
+  tunnel: {
+    running(): boolean;
+    // The public address, or a throw.
+    start(): Promise<string>;
+    stop(): Promise<void>;
+  };
+  codes: {
+    // True takes the room codes offline and keeps them so; false lets them
+    // follow the tunnel again.
+    hold(on: boolean): Promise<void>;
+    owned(origin: string): Promise<string[]>;
+    secretFor(code: string): Promise<string>;
+    keep(secrets: Record<string, string>): Promise<void>;
+    // The codes belong to another device now: this one must not take them
+    // offline there while tidying up after itself.
+    letGo(): Promise<void>;
+  };
+  registry: {
+    put(lookup: string, secret: string, url: string): Promise<boolean>;
+    drop(lookup: string, secret: string): Promise<void>;
+    resolve(lookup: string): Promise<string>;
+  };
+  // When this device's world left it, "" when it is at home here.
+  setMovedAt(iso: string): Promise<void>;
+  // Swaps a fetched world in, restarts, signs its owner in.
+  adopt(commit: (request: WorldRequest, ownerPassword: string) => Promise<{ owner: string }>): Promise<string>;
+  randomSecret(): string;
+  emit(status: WorldMoveStatus): void;
+  onPhase(phase: string): void;
+  wait?(ms: number): Promise<void>;
+  now?(): number;
+}
+
+type Outcome<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+interface ServerMove {
+  state: "packing" | "ready" | "sending" | "sent" | "moved" | "expired" | "unsure" | "failed";
+  phase: string;
+  code: string;
+  lookup: string;
+  bytes: number;
+  sentBytes: number;
+  error: string;
+}
+
+const POLL_MS = 1000;
+// The world restarts around a move, and a phone's radio blinks.
+const SILENCES_ALLOWED = 20;
+const TOO_OLD = "This world's server is too old to move worlds. Update the app, then try again.";
+const TAKE_GIVE_UP_MS = 12 * 60 * 60_000;
+
+export function createWorldMove(deps: WorldMoveDeps) {
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let status: WorldMoveStatus = MOVE_IDLE;
+  let receiving = false;
+  // The move under way, so a call that comes back after a cancel finds
+  // itself out of date.
+  let run = 0;
+  let opened: { lan: boolean; tunnel: boolean; held: boolean; lookup: string; secret: string } | null = null;
+  let found: { name: string } | null = null;
+  // The start under way, which a cancel lets unwind before it answers.
+  let starting: Promise<unknown> | null = null;
+
+  const set = (next: Partial<WorldMoveStatus>): void => {
+    status = { ...status, ...next };
+    deps.emit(status);
+  };
+  const said = (err: unknown, fallback: string): string => (err instanceof Error && err.message ? err.message : fallback);
+
+  async function call<T>(request: WorldRequest, body: object): Promise<T> {
+    const reply = await request("POST", body);
+    if (reply.status >= 200 && reply.status < 300) return reply.data as T;
+    const error = (reply.data as { error?: unknown } | null)?.error;
+    // A server from before moves answers its "Unknown action.".
+    if (reply.status === 404 && !error) throw new Error(TOO_OLD);
+    if (error === "Unknown action.") throw new Error(TOO_OLD);
+    throw new Error(typeof error === "string" && error ? error : "The world could not be moved.");
+  }
+
+  // Closes what the move opened. A world that left is not shared from here
+  // any more, whoever had switched that on.
+  async function close(left: boolean): Promise<void> {
+    const ways = opened;
+    opened = null;
+    if (!ways) return;
+    if (ways.lookup) await deps.registry.drop(ways.lookup, ways.secret).catch(() => undefined);
+    if (left) await deps.codes.letGo().catch(() => undefined);
+    // One this move opened is stopped even while it is still opening: it
+    // would come up later as a share nobody asked for.
+    if (ways.tunnel || (left && deps.tunnel.running())) await deps.tunnel.stop().catch(() => undefined);
+    if (ways.held) await deps.codes.hold(false).catch(() => undefined);
+    if (ways.lan || (left && (await deps.lan.shared().catch(() => false)))) await deps.lan.share(false).catch(() => undefined);
+  }
+
+  async function serverMove(request: WorldRequest): Promise<ServerMove | null> {
+    const reply = await request("GET");
+    if (reply.status >= 400) throw new Error("The world did not answer.");
+    return (reply.data as { move?: ServerMove | null } | null)?.move ?? null;
+  }
+
+  // Watches the old device's server until the move is decided.
+  async function follow(mine: number, request: WorldRequest): Promise<void> {
+    let silences = 0;
+    while (mine === run) {
+      await wait(POLL_MS);
+      if (mine !== run) return;
+      let move: ServerMove | null;
+      try {
+        move = await serverMove(request);
+        silences = 0;
+      } catch {
+        if ((silences += 1) <= SILENCES_ALLOWED) continue;
+        await close(false);
+        if (mine === run) set({ ...MOVE_IDLE, state: "error", error: "Your world stopped while it was being moved. It is still here." });
+        return;
+      }
+      if (mine !== run) return;
+      if (!move || move.state === "failed") {
+        await close(false);
+        if (mine === run) set({ ...MOVE_IDLE, state: "error", error: move?.error || "The world could not be moved." });
+        return;
+      }
+      if (move.state === "expired") {
+        await close(false);
+        if (mine === run) set({ ...MOVE_IDLE, state: "expired" });
+        return;
+      }
+      if (move.state === "moved") {
+        await left(mine);
+        return;
+      }
+      if (move.state === "unsure") {
+        if (status.state !== "unsure") set({ state: "unsure", code: "", link: "" });
+        return;
+      }
+      const state = move.state === "ready" ? "ready" : "sending";
+      const percent = move.bytes ? Math.floor((move.sentBytes / move.bytes) * 100) : 0;
+      if (state !== status.state || percent !== status.percent) set({ state, percent });
+    }
+  }
+
+  async function left(mine: number): Promise<void> {
+    await deps.setMovedAt(new Date(deps.now?.() ?? Date.now()).toISOString());
+    await close(true);
+    if (mine === run) set({ ...MOVE_IDLE, state: "moved" });
+  }
+
+  // The old device: opens the ways in, has the world packed, and answers
+  // with a code to type or scan on the other one.
+  function start(): Promise<Outcome<{ status: WorldMoveStatus }>> {
+    const attempt = open();
+    starting = attempt;
+    return attempt.finally(() => {
+      if (starting === attempt) starting = null;
+    });
+  }
+
+  async function open(): Promise<Outcome<{ status: WorldMoveStatus }>> {
+    if (receiving) return { ok: false, error: "This device is taking a world in. Cancel that first." };
+    if (moveUnderWay(status)) return { ok: true, status };
+    const mine = (run += 1);
+    const cancelled = (): void => {
+      if (mine !== run) throw new Error("cancelled");
+    };
+    set({ ...MOVE_IDLE, state: "preparing", phase: "Getting your world ready" });
+    const ways = { lan: false, tunnel: false, held: false, lookup: "", secret: "" };
+    opened = ways;
+    let request: WorldRequest | null = null;
+    try {
+      // The Wi-Fi first: switching it on restarts the world, which would
+      // end a move already offered.
+      if (!(await deps.lan.shared())) {
+        ways.lan = true;
+        await deps.lan.share(true).catch(() => undefined);
+      }
+      cancelled();
+      const lan = await deps.lan.origin().catch(() => "");
+      const session = await deps.session();
+      cancelled();
+      request = session.request;
+      const codes = await deps.codes.owned(session.origin);
+      const tableSecrets: Record<string, string> = {};
+      for (const code of codes) tableSecrets[code] = await deps.codes.secretFor(code);
+      ways.held = true;
+      await deps.codes.hold(true);
+      cancelled();
+      await call(request, { action: "move-offer", tableSecrets, lanOrigins: lan ? [lan] : [] });
+      ways.tunnel = !deps.tunnel.running();
+      const tunnel = deps.tunnel.start().catch(() => "");
+      let move: ServerMove | null;
+      for (;;) {
+        cancelled();
+        move = await serverMove(request);
+        if (!move) throw new Error("The world could not be packed.");
+        if (move.state === "failed") throw new Error(move.error || "The world could not be packed.");
+        if (move.state !== "packing") break;
+        if (move.phase && move.phase !== status.phase) set({ phase: move.phase });
+        await wait(300);
+      }
+      cancelled();
+      const { code, lookup } = move;
+      ways.lookup = lookup;
+      ways.secret = deps.randomSecret();
+      const list = (url: string): Promise<boolean> => deps.registry.put(lookup, ways.secret, url).catch(() => false);
+      if (lan) {
+        // Without the registry a typed code leads nowhere, but a scanned
+        // one brings the address along.
+        const listed = await list(lan);
+        cancelled();
+        set({ state: "ready", phase: "", code: listed ? code : "", link: moveLink(code, [lan]), reach: "opening" });
+        void tunnel.then(async (online) => {
+          if (mine !== run || opened !== ways) return;
+          if (!online) return set({ reach: "wifi" });
+          const known = await list(online);
+          if (mine !== run || opened !== ways) return deps.registry.drop(lookup, ways.secret).catch(() => undefined);
+          set({ code: known || listed ? code : "", link: moveLink(code, [lan, online]), reach: "anywhere" });
+        });
+      } else {
+        set({ phase: "Opening the way to your other device" });
+        const online = await tunnel;
+        cancelled();
+        if (!online) throw new Error("This device is not on a network right now.");
+        const listed = await list(online);
+        cancelled();
+        if (!listed) throw new Error("Could not reach the internet to hand out a code. Try again.");
+        set({ state: "ready", phase: "", code, link: moveLink(code, [online]), reach: "anywhere" });
+      }
+      void follow(mine, request);
+      return { ok: true, status };
+    } catch (err) {
+      if (request) await request("POST", { action: "move-withdraw" }).catch(() => undefined);
+      await close(false);
+      if (mine !== run) return { ok: true, status };
+      set({ ...MOVE_IDLE, state: "error", error: said(err, "The world could not be moved.") });
+      return { ok: false, error: status.error };
+    }
+  }
+
+  // Called off, or "it did not arrive": the world plays on here.
+  async function cancel(): Promise<void> {
+    run += 1;
+    if (starting) {
+      // A tunnel can take a minute to open; stopping it ends the wait.
+      if (opened?.tunnel) await deps.tunnel.stop().catch(() => undefined);
+      await starting;
+    } else if (moveUnderWay(status)) {
+      const session = await deps.session().catch(() => null);
+      await session?.request("POST", { action: "move-withdraw" }).catch(() => undefined);
+      await close(false);
+    }
+    set(MOVE_IDLE);
+  }
+
+  // "It did arrive", of a world whose new device went quiet at the end.
+  async function arrived(): Promise<Outcome<object>> {
+    if (status.state !== "unsure") return { ok: false, error: "The world has not been sent." };
+    const mine = (run += 1);
+    try {
+      const { request } = await deps.session();
+      await call(request, { action: "move-arrived" });
+      await left(mine);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: said(err, "Something went wrong.") };
+    }
+  }
+
+  // Plays on with the copy a move left behind.
+  async function keepCopy(): Promise<void> {
+    await deps.setMovedAt("");
+    const session = await deps.session().catch(() => null);
+    await session?.request("POST", { action: "move-withdraw" }).catch(() => undefined);
+    if (status.state === "moved") set(MOVE_IDLE);
+  }
+
+  // The new device: finds the world behind a code and says what it holds.
+  async function find(raw: unknown): Promise<Outcome<{ found: FoundWorld }>> {
+    if (moveUnderWay(status)) return { ok: false, error: "This device is sending its own world. Cancel that first." };
+    const input = parseMoveInput(raw);
+    if (!input) return { ok: false, error: "That is not a move code. It is 12 letters and numbers." };
+    receiving = true;
+    try {
+      const { request } = await deps.session();
+      const { lookup } = await call<{ lookup: string }>(request, { action: "move-lookup", code: input.code });
+      const listed = await deps.registry.resolve(lookup).catch(() => "");
+      const origins = [...new Set([...input.origins, listed].filter(Boolean))];
+      if (origins.length === 0) {
+        throw new Error("No device is sending a world with that code. Check the code, and that both devices are online.");
+      }
+      const answer = await call<{ found: FoundWorld }>(request, { action: "move-find", code: input.code, origins });
+      found = { name: answer.found.name };
+      return { ok: true, found: answer.found };
+    } catch (err) {
+      receiving = false;
+      return { ok: false, error: said(err, "The world could not be found.") };
+    }
+  }
+
+  // After the person's yes: fetches the world, swaps it in and opens it.
+  async function take(): Promise<Outcome<{ owner: string; told: boolean }>> {
+    if (!found) return { ok: false, error: "Enter the code again." };
+    const { name } = found;
+    let told = false;
+    let secrets: Record<string, string> = {};
+    let committed = false;
+    try {
+      const { request } = await deps.session();
+      await runWorldJob(request, { action: "move-take", name }, deps.onPhase, wait, deps.now, TAKE_GIVE_UP_MS);
+      const owner = await deps.adopt(async (admin, ownerPassword) => {
+        const done = await call<{ owner: string; told: boolean; tableSecrets: Record<string, string> }>(admin, {
+          action: "move-commit",
+          name,
+          ownerPassword,
+        });
+        committed = true;
+        told = done.told === true;
+        secrets = done.tableSecrets ?? {};
+        // At once, before the restart: from here on the world is this
+        // device's, whatever happens to the rest.
+        await deps.codes.keep(secrets);
+        await deps.setMovedAt("");
+        return { owner: done.owner };
+      });
+      return { ok: true, owner, told };
+    } catch (err) {
+      if (!committed) await release();
+      return { ok: false, error: said(err, "The world could not be moved.") };
+    } finally {
+      found = null;
+      receiving = false;
+    }
+  }
+
+  async function release(): Promise<void> {
+    const session = await deps.session().catch(() => null);
+    await session?.request("POST", { action: "move-leave" }).catch(() => undefined);
+  }
+
+  async function leave(): Promise<void> {
+    if (!receiving) return;
+    await release();
+    found = null;
+    receiving = false;
+  }
+
+  return {
+    start,
+    cancel,
+    arrived,
+    keepCopy,
+    find,
+    take,
+    leave,
+    status: () => status,
+    // Whether this device's world has to stay awake for a move.
+    busy: () => receiving || moveUnderWay(status),
+  };
+}

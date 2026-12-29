@@ -324,6 +324,12 @@ export async function deleteAccount(
   };
 }
 
+// A step of a move asks the other device on the way, which may be slow to
+// answer or gone.
+export const MOVE_STEP_TIMEOUT_MS = 90_000;
+const isMoveStep = (body: object | undefined): boolean =>
+  String((body as { action?: unknown } | undefined)?.action ?? "").startsWith("move-");
+
 // The device world's archive route (src/shared/world-transfer.ts), as the
 // shared job runner calls it: status and body, never a throw on a refusal.
 export function worldRequest(origin: string, token: string): WorldRequest {
@@ -335,7 +341,7 @@ export function worldRequest(origin: string, token: string): WorldRequest {
         ...(body ? { "content-type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+    }, isMoveStep(body) ? MOVE_STEP_TIMEOUT_MS : undefined);
     return { status: res.status, data: await res.json().catch(() => null) };
   };
 }

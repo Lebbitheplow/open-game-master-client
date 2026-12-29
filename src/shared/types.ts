@@ -6,6 +6,7 @@ import type { DeckChoice, DeckInfo, FieldRect } from "./deck";
 import type { AppFacts, ReportLocalAi } from "./diagnostics";
 import type { OfferNotice, OfferTarget } from "./offer-notice";
 import type { WorldPreview } from "./world-transfer";
+import type { FoundWorld, WorldMoveStatus } from "./world-move";
 import type { NativeBoardApi } from "./native-board";
 
 export type SignupMode = "open" | "invite" | "closed";
@@ -61,6 +62,9 @@ export interface LocalStatus {
   // its Wi-Fi; the desktop's only while Wi-Fi sharing is on (lanStart).
   // Both shells share online through a tunnel.
   lanOrigin: string;
+  // When the world was moved to another device ("" or absent while it is at
+  // home here). The copy left behind opens only once the player says so.
+  movedAt?: string;
 }
 
 // The server files the app unpacked for its world, checked against the ones
@@ -573,6 +577,8 @@ export type ShellEvent =
   // What the device world's server is doing while it packs or checks a
   // world archive (src/shared/world-transfer.ts).
   | { kind: "world-transfer"; phase: string }
+  // The world on its way to another device by code (src/shared/world-move.ts).
+  | { kind: "world-move"; status: WorldMoveStatus }
   // After every feed refresh, including the ones a local-status or
   // tunnel-status change sets off.
   // partial: some hosts are still being asked, and stand as they last did;
@@ -806,6 +812,23 @@ export interface OdmBridge {
   localImportPick?(): Promise<Result<{ preview: WorldPreview | null }>>;
   localImportCommit?(): Promise<Result<{ owner: string }>>;
   localImportCancel?(): Promise<void>;
+  // The same by code, straight to another device (src/shared/world-move.ts).
+  // On the old one: start answers with the code to show, and world-move
+  // events say how it goes; arrived and cancel also answer "did it arrive?";
+  // keepCopy plays on with the copy a move left behind.
+  localMoveStatus?(): Promise<WorldMoveStatus>;
+  localMoveStart?(): Promise<Result<{ status: WorldMoveStatus }>>;
+  localMoveCancel?(): Promise<void>;
+  localMoveArrived?(): Promise<Result>;
+  localMoveKeepCopy?(): Promise<void>;
+  // On the new one: find a world by its code (or the QR's link) without
+  // touching anything, then take it or leave it. told is false when the old
+  // device could not be told that its world is gone.
+  localMoveFind?(code: string): Promise<Result<{ found: FoundWorld }>>;
+  localMoveTake?(): Promise<Result<{ owner: string; told: boolean }>>;
+  localMoveLeave?(): Promise<void>;
+  // The camera, where there is one: the QR's text, "" when it was closed.
+  localMoveScan?(): Promise<Result<{ code: string }>>;
   appInfo(): Promise<AppInfo>;
   // Troubleshooting (Settings): the server files the app unpacked, checked
   // against the ones it shipped with; unpacked again with everything the

@@ -190,6 +190,10 @@ export interface LocalWorldDeps {
   // The public address while the world is shared through a tunnel, "" when
   // it is not; invite links prefer it over the Wi-Fi address.
   currentShareUrl?(): string;
+  // When the world was moved to another device, "" while it is at home
+  // here (src/shared/world-move.ts).
+  movedAt?(): Promise<string>;
+  setMovedAt?(iso: string): Promise<void>;
 }
 
 
@@ -225,6 +229,7 @@ export function createLocalWorld(deps: LocalWorldDeps) {
       serverVersion: world.serverVersion,
       error: world.error,
       lanOrigin: world.state === "running" ? world.lanOrigin : "",
+      movedAt: (await deps.movedAt?.()) ?? "",
     };
   }
 
@@ -605,7 +610,14 @@ export function createLocalWorld(deps: LocalWorldDeps) {
     return {
       origin,
       request: (method, body) =>
-        fetchJson(`${origin}/api/admin/world`, { method, headers: { authorization: `Bearer ${token}` }, body, timeoutMs: 30_000 }),
+        fetchJson(`${origin}/api/admin/world`, {
+          method,
+          headers: { authorization: `Bearer ${token}` },
+          body,
+          // A step of a move asks the other device on the way, which may be
+          // slow to answer or gone.
+          timeoutMs: String((body as { action?: unknown } | undefined)?.action ?? "").startsWith("move-") ? 90_000 : 30_000,
+        }),
     };
   }
 
@@ -652,20 +664,31 @@ export function createLocalWorld(deps: LocalWorldDeps) {
     }
   }
 
+  // Swaps a checked world in with a password the app makes up for its
+  // owner, restarts it, and signs the owner in.
+  async function adoptWorld(commit: (request: WorldRequest, ownerPassword: string) => Promise<{ owner: string }>): Promise<string> {
+    const { request } = await ownerSession();
+    const secret = deps.randomSecret();
+    phase("Swapping your world in");
+    const { owner } = await commit(request, secret);
+    phase("Restarting your world");
+    await deps.plugin.stop();
+    const origin = await start();
+    const profile = await adopt(await deps.loginForToken(origin, owner, secret), secret);
+    await deps.plantSession?.(origin, profile.token);
+    await announce();
+    return owner;
+  }
+
   async function importCommit(): Promise<Result<{ owner: string }>> {
     try {
       if (!pendingImport) throw new Error("Pick a world file first.");
-      const { request } = await ownerSession();
-      const secret = deps.randomSecret();
-      phase("Swapping your world in");
-      const { owner } = await commitWorldImport(request, pendingImport, secret);
-      pendingImport = "";
-      phase("Restarting your world");
-      await deps.plugin.stop();
-      const origin = await start();
-      const profile = await adopt(await deps.loginForToken(origin, owner, secret), secret);
-      await deps.plantSession?.(origin, profile.token);
-      await announce();
+      const owner = await adoptWorld(async (request, secret) => {
+        const done = await commitWorldImport(request, pendingImport, secret);
+        pendingImport = "";
+        await deps.setMovedAt?.("");
+        return done;
+      });
       return { ok: true, owner };
     } catch (err) {
       return fail(err);
@@ -741,6 +764,10 @@ export function createLocalWorld(deps: LocalWorldDeps) {
     stop,
     publish,
     watch,
+    ownerSession,
+    adoptWorld,
+    phase,
+    announce,
     exportWorld,
     importPick,
     importCommit,

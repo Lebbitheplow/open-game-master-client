@@ -23,6 +23,7 @@ import { openOffer } from "./offer-open.js";
 import { connectServer, renderAdd, renderAuth } from "./servers.js";
 import { escapeInGame, gameBack, isGameShowing, preloadGame, tryOpenNative } from "./game-screen.js";
 import { checkPendingShare, closeShareSheet, isShareSheetOpen, resumeShareIfWaiting, showShare } from "./share-in.js";
+import { moveWorldBusy, worldMoveChanged, worldMovePhase } from "./move-world.js";
 import { renderSettings, worldTransferPhase } from "./settings.js";
 import { refresh, refreshFeed, state, tunnelWatchers } from "./state.js";
 import { closeSteamOffer, isSteamOfferOpen, maybeOfferSteam } from "./steam.js";
@@ -68,6 +69,9 @@ function rerenderLive(): void {
   else if (state.screenName === "settings") renderSettings();
 }
 
+// Whether the screen shown was painted with a move on.
+let movePainted = false;
+
 window.odm.onEvent((event) => {
   if (event.kind === "show-manager") {
     if (event.notice) showShellToast(event.notice);
@@ -87,6 +91,14 @@ window.odm.onEvent((event) => {
     rerenderLive();
   } else if (event.kind === "world-transfer") {
     worldTransferPhase(event.phase);
+    worldMovePhase(event.phase);
+  } else if (event.kind === "world-move") {
+    worldMoveChanged(event.status);
+    // The share row on the open screen follows whether a move is on.
+    if (movePainted !== moveWorldBusy()) {
+      movePainted = moveWorldBusy();
+      rerenderLive();
+    }
   } else if (event.kind === "home-feed") {
     state.feed = event.feed;
     rerenderHome();
