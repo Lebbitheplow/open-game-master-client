@@ -1,3 +1,4 @@
+import { ASK_WAIT_MS, askPlace, askedCode, isMetDevice, newAskNonce, writeAsk, type MetDevice, type RememberedDevice } from "./remembered-devices";
 import { runWorldJob, type WorldCounts, type WorldRequest } from "./world-transfer";
 
 // Moving the device world straight to the player's other device with a code
@@ -61,6 +62,9 @@ export interface WorldMoveStatus {
   reach: "anywhere" | "wifi" | "opening";
   percent: number;
   error: string;
+  // The remembered device that asked for the world; "" when it goes to
+  // whoever has the code.
+  to: string;
 }
 
 export const MOVE_IDLE: WorldMoveStatus = {
@@ -71,6 +75,7 @@ export const MOVE_IDLE: WorldMoveStatus = {
   reach: "opening",
   percent: 0,
   error: "",
+  to: "",
 };
 
 // While a move is on, the world is neither played nor shared.
@@ -141,8 +146,16 @@ export interface WorldMoveDeps {
     drop(lookup: string, secret: string): Promise<void>;
     resolve(lookup: string): Promise<string>;
   };
-  // When this device's world left it, "" when it is at home here.
-  setMovedAt(iso: string): Promise<void>;
+  // When this device's world left it, "" when it is at home here, and the
+  // id of the device it went to where that is known.
+  setMovedAt(iso: string, to?: string): Promise<void>;
+  devices: {
+    self(): Promise<{ id: string; name: string }>;
+    // One the player trusts, or null.
+    trusted(id: string): Promise<RememberedDevice | null>;
+    // Kept to ask the player about, or under its new key when trusted.
+    meet(device: MetDevice): Promise<void>;
+  };
   // Swaps a fetched world in, restarts, signs its owner in.
   adopt(commit: (request: WorldRequest, ownerPassword: string) => Promise<{ owner: string }>): Promise<string>;
   randomSecret(): string;
@@ -161,14 +174,31 @@ interface ServerMove {
   lookup: string;
   bytes: number;
   sentBytes: number;
+  // Moves on whenever the other device is heard from.
+  expiresAt?: string;
   error: string;
+  device?: { id: string; name: string } | null;
 }
 
 const POLL_MS = 1000;
 // The world restarts around a move, and a phone's radio blinks.
 const SILENCES_ALLOWED = 20;
 const TOO_OLD = "This world's server is too old to move worlds. Update the app, then try again.";
+// How long a device that asked may take to come for the world.
+const ASKED_WAIT_MS = 3 * 60_000;
+// How often the asking one looks for the answer: the broker counts requests
+// per minute, and both devices may share one address.
+const ANSWER_POLL_MS = 5_000;
 const TAKE_GIVE_UP_MS = 12 * 60 * 60_000;
+
+class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 export function createWorldMove(deps: WorldMoveDeps) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -179,6 +209,9 @@ export function createWorldMove(deps: WorldMoveDeps) {
   let run = 0;
   let opened: { lan: boolean; tunnel: boolean; held: boolean; lookup: string; secret: string } | null = null;
   let found: { name: string } | null = null;
+  // Bumped to end an ask that is waiting for its answer.
+  let asking = 0;
+  const now = (): number => deps.now?.() ?? Date.now();
   // The start under way, which a cancel lets unwind before it answers.
   let starting: Promise<unknown> | null = null;
 
@@ -195,7 +228,7 @@ export function createWorldMove(deps: WorldMoveDeps) {
     // A server from before moves answers its "Unknown action.".
     if (reply.status === 404 && !error) throw new Error(TOO_OLD);
     if (error === "Unknown action.") throw new Error(TOO_OLD);
-    throw new Error(typeof error === "string" && error ? error : "The world could not be moved.");
+    throw new Refusal(typeof error === "string" && error ? error : "The world could not be moved.", reply.status);
   }
 
   // Closes what the move opened. A world that left is not shared from here
@@ -220,8 +253,10 @@ export function createWorldMove(deps: WorldMoveDeps) {
   }
 
   // Watches the old device's server until the move is decided.
-  async function follow(mine: number, request: WorldRequest): Promise<void> {
+  async function follow(mine: number, request: WorldRequest, key: string): Promise<void> {
     let silences = 0;
+    const since = now();
+    let unheard: string | undefined;
     while (mine === run) {
       await wait(POLL_MS);
       if (mine !== run) return;
@@ -247,7 +282,17 @@ export function createWorldMove(deps: WorldMoveDeps) {
         return;
       }
       if (move.state === "moved") {
-        await left(mine);
+        await left(mine, move.device ? { ...move.device, key } : null);
+        return;
+      }
+      // A device that asked comes within moments or not at all, so its world
+      // is not held for as long as a code somebody has yet to type.
+      unheard ??= move.expiresAt;
+      if (status.to && move.state === "ready" && move.expiresAt === unheard && now() - since > ASKED_WAIT_MS) {
+        run += 1;
+        await request("POST", { action: "move-withdraw" }).catch(() => undefined);
+        await close(false);
+        set({ ...MOVE_IDLE, state: "expired" });
         return;
       }
       if (move.state === "unsure") {
@@ -260,30 +305,33 @@ export function createWorldMove(deps: WorldMoveDeps) {
     }
   }
 
-  async function left(mine: number): Promise<void> {
-    await deps.setMovedAt(new Date(deps.now?.() ?? Date.now()).toISOString());
+  async function left(mine: number, taker: MetDevice | null): Promise<void> {
+    if (isMetDevice(taker)) await deps.devices.meet(taker).catch(() => undefined);
+    await deps.setMovedAt(new Date(now()).toISOString(), taker?.id ?? "");
     await close(true);
     if (mine === run) set({ ...MOVE_IDLE, state: "moved" });
   }
 
   // The old device: opens the ways in, has the world packed, and answers
-  // with a code to type or scan on the other one.
-  function start(): Promise<Outcome<{ status: WorldMoveStatus }>> {
-    const attempt = open();
+  // with a code to type or scan on the other one. For a remembered device
+  // that asked, the code is one it already knows.
+  function start(asked?: { device: RememberedDevice; nonce: string }): Promise<Outcome<{ status: WorldMoveStatus }>> {
+    const attempt = open(asked);
     starting = attempt;
     return attempt.finally(() => {
       if (starting === attempt) starting = null;
     });
   }
 
-  async function open(): Promise<Outcome<{ status: WorldMoveStatus }>> {
+  async function open(asked?: { device: RememberedDevice; nonce: string }): Promise<Outcome<{ status: WorldMoveStatus }>> {
     if (receiving) return { ok: false, error: "This device is taking a world in. Cancel that first." };
     if (moveUnderWay(status)) return { ok: true, status };
     const mine = (run += 1);
     const cancelled = (): void => {
       if (mine !== run) throw new Error("cancelled");
     };
-    set({ ...MOVE_IDLE, state: "preparing", phase: "Getting your world ready" });
+    const to = asked?.device.name ?? "";
+    set({ ...MOVE_IDLE, state: "preparing", phase: "Getting your world ready", to });
     const ways = { lan: false, tunnel: false, held: false, lookup: "", secret: "" };
     opened = ways;
     let request: WorldRequest | null = null;
@@ -305,7 +353,14 @@ export function createWorldMove(deps: WorldMoveDeps) {
       ways.held = true;
       await deps.codes.hold(true);
       cancelled();
-      await call(request, { action: "move-offer", tableSecrets, lanOrigins: lan ? [lan] : [] });
+      const key = asked?.device.key ?? deps.randomSecret();
+      await call(request, {
+        action: "move-offer",
+        tableSecrets,
+        lanOrigins: lan ? [lan] : [],
+        device: { ...(await deps.devices.self()), key },
+        ...(asked ? { code: await askedCode(asked.device.key, asked.nonce) } : {}),
+      });
       ways.tunnel = !deps.tunnel.running();
       const tunnel = deps.tunnel.start().catch(() => "");
       let move: ServerMove | null;
@@ -319,7 +374,10 @@ export function createWorldMove(deps: WorldMoveDeps) {
         await wait(300);
       }
       cancelled();
-      const { code, lookup } = move;
+      const { lookup } = move;
+      // Not shown when a device asked: it is no code for anybody to type.
+      const code = asked ? "" : move.code;
+      const link = (origins: string[]): string => (asked ? "" : moveLink(code, origins));
       ways.lookup = lookup;
       ways.secret = deps.randomSecret();
       const list = (url: string): Promise<boolean> => deps.registry.put(lookup, ways.secret, url).catch(() => false);
@@ -328,13 +386,13 @@ export function createWorldMove(deps: WorldMoveDeps) {
         // one brings the address along.
         const listed = await list(lan);
         cancelled();
-        set({ state: "ready", phase: "", code: listed ? code : "", link: moveLink(code, [lan]), reach: "opening" });
+        set({ state: "ready", phase: "", code: listed ? code : "", link: link([lan]), reach: "opening" });
         void tunnel.then(async (online) => {
           if (mine !== run || opened !== ways) return;
           if (!online) return set({ reach: "wifi" });
           const known = await list(online);
           if (mine !== run || opened !== ways) return deps.registry.drop(lookup, ways.secret).catch(() => undefined);
-          set({ code: known || listed ? code : "", link: moveLink(code, [lan, online]), reach: "anywhere" });
+          set({ code: known || listed ? code : "", link: link([lan, online]), reach: "anywhere" });
         });
       } else {
         set({ phase: "Opening the way to your other device" });
@@ -344,9 +402,9 @@ export function createWorldMove(deps: WorldMoveDeps) {
         const listed = await list(online);
         cancelled();
         if (!listed) throw new Error("Could not reach the internet to hand out a code. Try again.");
-        set({ state: "ready", phase: "", code, link: moveLink(code, [online]), reach: "anywhere" });
+        set({ state: "ready", phase: "", code, link: link([online]), reach: "anywhere" });
       }
-      void follow(mine, request);
+      void follow(mine, request, key);
       return { ok: true, status };
     } catch (err) {
       if (request) await request("POST", { action: "move-withdraw" }).catch(() => undefined);
@@ -379,7 +437,7 @@ export function createWorldMove(deps: WorldMoveDeps) {
     try {
       const { request } = await deps.session();
       await call(request, { action: "move-arrived" });
-      await left(mine);
+      await left(mine, null);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: said(err, "Something went wrong.") };
@@ -417,6 +475,59 @@ export function createWorldMove(deps: WorldMoveDeps) {
     }
   }
 
+  // The new device, for one that remembers it: asks for the world, waits
+  // for the other app to see that, and finds the world it then offers.
+  async function bring(id: string): Promise<Outcome<{ found: FoundWorld | null }>> {
+    if (moveUnderWay(status)) return { ok: false, error: "This device is sending its own world. Cancel that first." };
+    if (receiving) return { ok: false, error: "This device is taking a world in. Cancel that first." };
+    receiving = true;
+    const mine = (asking += 1);
+    let place: { lookup: string; secret: string } | null = null;
+    try {
+      const device = await deps.devices.trusted(id);
+      if (!device) throw new Error("This device is not remembered any more. Use a code instead.");
+      const self = await deps.devices.self();
+      const nonce = newAskNonce();
+      const code = await askedCode(device.key, nonce);
+      const { request } = await deps.session();
+      const { lookup } = await call<{ lookup: string }>(request, { action: "move-lookup", code });
+      place = await askPlace(device.key, self.id);
+      const started = now();
+      if (!(await deps.registry.put(place.lookup, place.secret, await writeAsk(device.key, self.id, nonce, started)).catch(() => false))) {
+        throw new Error("Could not reach the internet to ask your other device. Try again.");
+      }
+      let last = "";
+      while (now() - started < ASK_WAIT_MS) {
+        if (mine !== asking) return { ok: true, found: null };
+        const listed = await deps.registry.resolve(lookup).catch(() => "");
+        if (listed) {
+          try {
+            const answer = await call<{ found: FoundWorld }>(request, { action: "move-find", code, origins: [listed] });
+            if (mine !== asking) {
+              // Called off while it was being found.
+              if (!receiving) await release();
+              return { ok: true, found: null };
+            }
+            found = { name: answer.found.name };
+            return { ok: true, found: answer.found };
+          } catch (err) {
+            // No room here, or an app here that is too old: no waiting helps.
+            if (err instanceof Refusal && (err.status === 409 || err.status === 507)) throw err;
+            last = said(err, "");
+          }
+        }
+        await wait(ANSWER_POLL_MS);
+      }
+      throw new Error(last || "Your other device did not answer. Open the app there, then try again, or use a code.");
+    } catch (err) {
+      return mine === asking ? { ok: false, error: said(err, "The world could not be found.") } : { ok: true, found: null };
+    } finally {
+      // The place is the same for every ask: a newer one is left alone.
+      if (place && (mine === asking || !receiving)) await deps.registry.drop(place.lookup, place.secret).catch(() => undefined);
+      if (mine === asking && !found) receiving = false;
+    }
+  }
+
   // After the person's yes: fetches the world, swaps it in and opens it.
   async function take(): Promise<Outcome<{ owner: string; told: boolean }>> {
     if (!found) return { ok: false, error: "Enter the code again." };
@@ -428,10 +539,11 @@ export function createWorldMove(deps: WorldMoveDeps) {
       const { request } = await deps.session();
       await runWorldJob(request, { action: "move-take", name }, deps.onPhase, wait, deps.now, TAKE_GIVE_UP_MS);
       const owner = await deps.adopt(async (admin, ownerPassword) => {
-        const done = await call<{ owner: string; told: boolean; tableSecrets: Record<string, string> }>(admin, {
+        const done = await call<{ owner: string; told: boolean; tableSecrets: Record<string, string>; device?: MetDevice | null }>(admin, {
           action: "move-commit",
           name,
           ownerPassword,
+          device: await deps.devices.self(),
         });
         committed = true;
         told = done.told === true;
@@ -440,6 +552,8 @@ export function createWorldMove(deps: WorldMoveDeps) {
         // device's, whatever happens to the rest.
         await deps.codes.keep(secrets);
         await deps.setMovedAt("");
+        // Only when the other one heard: it keeps the same key then.
+        if (told && isMetDevice(done.device)) await deps.devices.meet(done.device).catch(() => undefined);
         return { owner: done.owner };
       });
       return { ok: true, owner, told };
@@ -459,6 +573,7 @@ export function createWorldMove(deps: WorldMoveDeps) {
 
   async function leave(): Promise<void> {
     if (!receiving) return;
+    asking += 1;
     await release();
     found = null;
     receiving = false;
@@ -470,6 +585,7 @@ export function createWorldMove(deps: WorldMoveDeps) {
     arrived,
     keepCopy,
     find,
+    bring,
     take,
     leave,
     status: () => status,

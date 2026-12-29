@@ -5,6 +5,7 @@
 // anew on every status event of the world.
 import { shellButton as button, el, shellElement, shellInput, spinner } from "./dom.js";
 import { isGameShowing } from "./game-screen.js";
+import type { DeviceView } from "../shared/remembered-devices.js";
 import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellPlaceholder, shellText } from "./shell-language.js";
 import { refresh, refreshFeed, state } from "./state.js";
 import { encodeQr, qrSvg } from "../shared/qr.js";
@@ -15,6 +16,7 @@ type Receive =
   | { kind: "closed" }
   | { kind: "code"; error: string }
   | { kind: "finding" }
+  | { kind: "asking"; from: string }
   | { kind: "confirm"; found: FoundWorld }
   | { kind: "taking" }
   | { kind: "here"; owner: string; told: boolean }
@@ -35,8 +37,10 @@ const PAST_CANCEL = ["Swapping your world in", "Restarting your world"];
 
 const paint = (): void => repaint?.();
 
+const receiving = (): boolean => !["closed", "code", "here", "failed"].includes(receive.kind);
+
 export function moveWorldBusy(): boolean {
-  return moveUnderWay(send) || !["closed", "code", "here", "failed"].includes(receive.kind);
+  return moveUnderWay(send) || receiving();
 }
 
 export function moveWorldOffered(): boolean {
@@ -52,6 +56,8 @@ export function worldMoveChanged(next: WorldMoveStatus): void {
     localizeShellComputed(text, sendingText);
     return;
   }
+  // The world that came in is leaving again: "it is in place" is over.
+  if (moveUnderWay(next)) moveSeen();
   if (next.state === "moved") void refresh().then(() => refreshFeed());
   paint();
 }
@@ -73,7 +79,9 @@ const phaseLine = (): string => {
 };
 
 const sendingText = (): string =>
-  send.state === "sending"
+  send.state === "ready"
+    ? `${formatShellText("Waiting for {name}", { name: send.to })}...`
+    : send.state === "sending"
     ? formatShellText("Sending your world: {percent}%", { percent: send.percent })
     : `${shellText(send.phase)}...`;
 
@@ -116,8 +124,73 @@ function replacedLines({ replaces, lastPlayed }: FoundWorld): HTMLElement[] {
   return lines;
 }
 
+// The device the world went to, when it said who it is.
+export function whereItWent(): DeviceView | null {
+  return state.local.devices?.find(({ id }) => id === state.local.movedTo) ?? null;
+}
+
 export function movedLine(): HTMLElement {
-  return localizeShellComputed(el("p"), () => formatShellText("Your world moved to another device on {date}.", { date: day(state.local.movedAt ?? "") }));
+  return localizeShellComputed(el("p"), () => {
+    const date = day(state.local.movedAt ?? "");
+    const there = whereItWent();
+    return there
+      ? formatShellText("Your world moved to {name} on {date}.", { name: there.name, date })
+      : formatShellText("Your world moved to another device on {date}.", { date });
+  });
+}
+
+// ---------- the player's own devices ----------
+
+const trust = (id: string, yes: boolean): void => void window.odm.localDeviceTrust?.(id, yes).then(() => refresh()).then(paint);
+
+function deviceQuestion({ id, name }: DeviceView): HTMLElement {
+  const ask = el("div", "device-question");
+  ask.append(
+    localizeShellComputed(el("p"), () => formatShellText("Is {name} yours too?", { name })),
+    shellElement("p", "hint", "Remembered on both, your world moves between the two without a code. A remembered device can fetch it whenever this app is open."),
+    actions(button("primary", "Remember it", () => trust(id, true)), button("secondary", "Not mine", () => trust(id, false))),
+  );
+  return ask;
+}
+
+function deviceRow({ id, name }: DeviceView): HTMLElement {
+  const line = el("div", "settings-row");
+  const buttons = el("div", "transfer-actions");
+  if (state.local.movedAt) {
+    const bring = button("secondary", "Bring it here", () => void bringFrom(id, name), "download");
+    bring.disabled = moveWorldBusy() || isGameShowing();
+    buttons.append(bring);
+  }
+  const forget = button("quiet danger", "Forget", () => trust(id, false));
+  forget.disabled = moveWorldBusy();
+  buttons.append(forget);
+  line.append(el("span", "grow", name), buttons);
+  return line;
+}
+
+function deviceNodes(): HTMLElement[] {
+  const devices = state.local.devices ?? [];
+  const known = devices.filter(({ trusted }) => trusted);
+  const nodes = [...devices.filter(({ trusted }) => !trusted).map(deviceQuestion), ...known.map(deviceRow)];
+  if (known.length && !state.local.movedAt) {
+    nodes.push(shellElement("p", "hint", "To play on one of these instead, open your world there and choose Bring it here."));
+  }
+  return nodes;
+}
+
+// One press: asks the other device, and brings the world over unless
+// something here would be lost, which is asked about first.
+export async function bringFrom(id: string, name: string): Promise<void> {
+  if (!window.odm.localMoveBring || moveWorldBusy()) return;
+  const mine = (turn += 1);
+  if (send.state !== "moved") send = MOVE_IDLE;
+  setReceive({ kind: "asking", from: name });
+  const result = await window.odm.localMoveBring(id);
+  if (mine !== turn) return;
+  if (!result.ok) return setReceive({ kind: "failed", message: result.error });
+  if (!result.found) return setReceive({ kind: "closed" });
+  setReceive({ kind: "confirm", found: result.found });
+  if (!losesPlay(result.found)) await take();
 }
 
 export const MOVED_WARNING =
@@ -154,6 +227,7 @@ function sendNodes(): HTMLElement[] {
     case "preparing":
       return [working(sendingText), actions(cancelSending())];
     case "ready": {
+      if (send.to) return [working(sendingText), actions(cancelSending())];
       const nodes: HTMLElement[] = [
         shellElement("p", "", send.code ? "On your other device, open Settings, Move your world, then Receive, and type this code or scan it." : "On your other device, open Settings, Move your world, then Receive, and scan this code."),
       ];
@@ -276,6 +350,14 @@ function receiveNodes(): HTMLElement[] {
       const failed = receive.error ? [localizeShellComputed(el("p", "error tt-shake"), errorText(receive.error))] : [];
       return [hint, form, ...failed];
     }
+    case "asking": {
+      const { from } = receive;
+      return [
+        working(() => `${formatShellText("Asking {name} for your world", { name: from })}...`),
+        localizeShellComputed(el("p", "hint"), () => formatShellText("If nothing happens in a moment, open the app on {name}, or click on it if it is open.", { name: from })),
+        actions(button("secondary", "Cancel", leave)),
+      ];
+    }
     case "finding":
       return [working(() => `${shellText("Looking for your other device")}...`)];
     case "confirm": {
@@ -342,7 +424,8 @@ export function moveWorldRows(
   }, "download");
   const status = el("div", "memory-status");
   status.setAttribute("aria-live", "polite");
-  const card = [row("To another device, with a code", sendButton), row("From another device, with a code", receiveButton), status];
+  const known = el("div", "device-list");
+  const card = [row("To another device, with a code", sendButton), row("From another device, with a code", receiveButton), status, known];
 
   const mine = (): void => {
     if (!status.isConnected && status.childElementCount) return;
@@ -350,6 +433,7 @@ export function moveWorldRows(
     sendButton.disabled = busy || state.local.firstRun || !!state.local.movedAt || isGameShowing();
     receiveButton.disabled = busy;
     painted();
+    known.replaceChildren(...deviceNodes());
     const nodes = receive.kind === "closed" ? sendNodes() : receiveNodes();
     if (!nodes.length) {
       status.replaceChildren();
@@ -362,4 +446,42 @@ export function moveWorldRows(
   repaint = mine;
   mine();
   return { nodes: card, paint: mine };
+}
+
+// The same outside Settings: a screen of its own for a world that is
+// leaving because a remembered device asked for it, or that left. `idle`
+// says what to do once there is nothing of a move to show, `rest` which
+// buttons stand under it, and `painted` lets the heading follow.
+export function moveWorldBody(rest: () => HTMLElement[], idle: () => void, painted: () => void): HTMLElement {
+  const body = el("div", "move-body");
+  body.setAttribute("aria-live", "polite");
+  const mine = (): void => {
+    if (!body.isConnected && body.childElementCount) return;
+    painted();
+    if (receive.kind !== "closed") {
+      body.replaceChildren(...receiveNodes(), ...(moveWorldBusy() ? [] : rest()));
+      return;
+    }
+    if (moveUnderWay(send) || send.state === "expired" || send.state === "error") {
+      const asked = send.to ? [localizeShellComputed(el("p"), () => formatShellText("{name} asked for your world.", { name: send.to }))] : [];
+      body.replaceChildren(...asked, ...sendNodes(), ...(moveUnderWay(send) ? [] : rest()));
+      return;
+    }
+    if (!state.local.movedAt) return idle();
+    body.replaceChildren(movedLine(), shellElement("p", "sub", MOVED_WARNING), ...rest(), ...(state.local.devices ?? []).filter(({ trusted }) => !trusted).map(deviceQuestion));
+  };
+  repaint = mine;
+  mine();
+  return body;
+}
+
+// What the device world says of itself changed: where it is, or which
+// devices are remembered.
+export function movedChanged(): void {
+  paint();
+}
+
+// Closes what a finished move left on the screen.
+export function moveSeen(): void {
+  if (!receiving()) receive = { kind: "closed" };
 }

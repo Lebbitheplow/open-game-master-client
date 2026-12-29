@@ -1641,6 +1641,12 @@ html[data-theme="light"] .tt-first > .topbar.tt-header :is(.wordmark, .brand-mar
 .transfer-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 /* A long answer wraps inside its card on a phone. */
 .transfer-actions > button { max-width: 100%; height: auto; min-height: 44px; white-space: normal; text-wrap: balance; }
+/* The player's own devices, and the question that makes one of them that. */
+.device-list { display: grid; gap: 0.6rem; }
+.device-list:empty { display: none; }
+.device-question p, .move-body p { margin: 0; }
+.device-question > * + *, .move-body > * + * { margin-top: 0.7rem; }
+.move-body .device-question { margin-top: 1.1rem; padding-top: 1.1rem; border-top: 1px solid var(--line, rgba(255, 255, 255, 0.12)); }
 /* The code of a move, read off one screen and typed on another. */
 .move-code { font-family: var(--font-mono); font-size: clamp(1.25rem, 6vw, 1.75rem); letter-spacing: 0.08em; text-align: center; color: var(--gold-200); user-select: all; }
 .move-form { display: grid; gap: 0.6rem; }

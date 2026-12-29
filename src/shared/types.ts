@@ -6,6 +6,7 @@ import type { DeckChoice, DeckInfo, FieldRect } from "./deck";
 import type { AppFacts, ReportLocalAi } from "./diagnostics";
 import type { OfferNotice, OfferTarget } from "./offer-notice";
 import type { WorldPreview } from "./world-transfer";
+import type { DeviceView } from "./remembered-devices";
 import type { FoundWorld, WorldMoveStatus } from "./world-move";
 import type { NativeBoardApi } from "./native-board";
 
@@ -65,6 +66,10 @@ export interface LocalStatus {
   // When the world was moved to another device ("" or absent while it is at
   // home here). The copy left behind opens only once the player says so.
   movedAt?: string;
+  // The device it went to, when that one said who it is, and the devices met
+  // in moves (src/shared/remembered-devices.ts).
+  movedTo?: string;
+  devices?: DeviceView[];
 }
 
 // The server files the app unpacked for its world, checked against the ones
@@ -827,6 +832,13 @@ export interface OdmBridge {
   localMoveFind?(code: string): Promise<Result<{ found: FoundWorld }>>;
   localMoveTake?(): Promise<Result<{ owner: string; told: boolean }>>;
   localMoveLeave?(): Promise<void>;
+  // The same from a remembered device, with no code: asks it for the world
+  // and answers as localMoveFind does. found is null when it was called off.
+  localMoveBring?(id: string): Promise<Result<{ found: FoundWorld | null }>>;
+  // The answer to "is this device yours too?"; false also forgets one.
+  localDeviceTrust?(id: string, yes: boolean): Promise<void>;
+  // Somebody is at this device: it need not look whether another one asks.
+  deviceUsed?(): void;
   // The camera, where there is one: the QR's text, "" when it was closed.
   localMoveScan?(): Promise<Result<{ code: string }>>;
   appInfo(): Promise<AppInfo>;

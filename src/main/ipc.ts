@@ -83,6 +83,7 @@ import { enterLocalWorld, nameOwner, type LocalEntry, type LocalOwnerDeps } from
 import { WORLD_WAKING_SLOWLY } from "../shared/own-world";
 import { commitWorldImport, discardWorldTransfer, exportFileName, runWorldJob } from "../shared/world-transfer";
 import { createWorldMove } from "../shared/world-move";
+import { LOOK_TICK_MS, computerName, createAskWatch, meet, viewDevice } from "../shared/remembered-devices";
 import { LOCAL_SERVER_ID, type ServerStore, type StoredServer } from "./servers";
 import { prepareRemoteConnection } from "./remote-preparation";
 import { dropMoveAddress, dropTables, ownedTableCodes, publishTables, putMoveAddress, resolveTable } from "./table-registry";
@@ -198,6 +199,8 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   const localStatus = (): LocalStatus => ({
     ...local.status(localHasAccount(), store.get(LOCAL_SERVER_ID)?.username ?? ""),
     movedAt: store.worldMovedAt(),
+    movedTo: store.worldMovedTo(),
+    devices: store.devices().map(viewDevice),
   });
 
   // The "Switch server" entry the game's account menu shows inside the app
@@ -1514,9 +1517,17 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
       letGo: async () => store.setPublishedCodes([]),
     },
     registry: { put: putMoveAddress, drop: dropMoveAddress, resolve: resolveTable },
-    async setMovedAt(iso) {
-      store.setWorldMovedAt(iso);
+    async setMovedAt(iso, to) {
+      store.setWorldMovedAt(iso, to);
       win.sendEvent({ kind: "local-status", status: localStatus() });
+    },
+    devices: {
+      self: async () => ({ id: store.deviceId(), name: computerName(os.hostname(), ctx.deck?.device === true) }),
+      trusted: async (id) => store.devices().find((device) => device.id === id && device.trusted) ?? null,
+      async meet(device) {
+        store.setDevices(meet(store.devices(), device));
+        win.sendEvent({ kind: "local-status", status: localStatus() });
+      },
     },
     adopt: adoptWorld,
     randomSecret: () => randomBytes(24).toString("base64url"),
@@ -1531,6 +1542,29 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
   shellIpc.handle("move:find", (_event, code: unknown) => worldMove.find(code));
   shellIpc.handle("move:take", () => worldMove.take());
   shellIpc.handle("move:leave", () => worldMove.leave());
+  shellIpc.handle("move:bring", (_event, id: unknown) => worldMove.bring(String(id)));
+  shellIpc.handle("move:trust", (_event, id: unknown, yes: unknown) => {
+    const devices = store.devices();
+    store.setDevices(yes === true ? devices.map((device) => (device.id === id ? { ...device, trusted: true } : device)) : devices.filter((device) => device.id !== id));
+    win.sendEvent({ kind: "local-status", status: localStatus() });
+  });
+
+  // A remembered device may ask for the world while it is here.
+  let lastUsed = Date.now();
+  const askWatch = createAskWatch({
+    answering: async () => (store.worldMovedAt() || !localHasAccount() || worldMove.busy() ? [] : store.devices().filter((device) => device.trusted)),
+    lastUsed: () => lastUsed,
+    resolve: resolveTable,
+    async onAsk(device, nonce) {
+      // The world's own page would be left on a world that is going.
+      if (localPageShowing()) win.showManager();
+      await worldMove.start({ device, nonce });
+    },
+  });
+  ipcMain.on("device:used", () => (lastUsed = Date.now()));
+  app.on("browser-window-blur", () => (lastUsed = Date.now()));
+  app.on("browser-window-focus", () => void askWatch.poke());
+  setInterval(() => void askWatch.tick(), LOOK_TICK_MS).unref();
 
   shellIpc.handle("local:import-cancel", async () => {
     pendingImport = "";

@@ -40,7 +40,7 @@ function desktop(t) {
     require: (id) => {
       if (id === "electron") {
         return {
-          app: { getPath: () => dir, getAppPath: () => dir, getVersion: () => "0.41.1", isPackaged: false },
+          app: { on: () => {}, getPath: () => dir, getAppPath: () => dir, getVersion: () => "0.41.1", isPackaged: false },
           dialog: {},
           ipcMain: { handle: (channel, fn) => handles.set(channel, fn), on: () => {} },
           nativeTheme: { themeSource: "system" },

@@ -156,7 +156,7 @@ function desktop(t) {
     require: (id) => {
       if (id === "electron") {
         return {
-          app: { getPath: () => dir, getAppPath: () => dir, getVersion: () => "0.38.0", isPackaged: false },
+          app: { on: () => {}, getPath: () => dir, getAppPath: () => dir, getVersion: () => "0.38.0", isPackaged: false },
           dialog: {},
           ipcMain: {
             handle: (channel, fn) => handles.set(channel, fn),

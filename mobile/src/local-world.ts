@@ -1,3 +1,4 @@
+import type { DeviceView } from "../../src/shared/remembered-devices";
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import type {
   AiModelsResult,
@@ -193,6 +194,8 @@ export interface LocalWorldDeps {
   // When the world was moved to another device, "" while it is at home
   // here (src/shared/world-move.ts).
   movedAt?(): Promise<string>;
+  movedTo?(): Promise<string>;
+  devices?(): Promise<DeviceView[]>;
   setMovedAt?(iso: string): Promise<void>;
 }
 
@@ -230,6 +233,8 @@ export function createLocalWorld(deps: LocalWorldDeps) {
       error: world.error,
       lanOrigin: world.state === "running" ? world.lanOrigin : "",
       movedAt: (await deps.movedAt?.()) ?? "",
+      movedTo: (await deps.movedTo?.()) ?? "",
+      devices: (await deps.devices?.()) ?? [],
     };
   }
 

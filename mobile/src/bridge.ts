@@ -62,6 +62,15 @@ import {
 import { relocateWorld } from "../../src/shared/relocate";
 import { createWorldMove, parseMoveInput } from "../../src/shared/world-move";
 import {
+  LOOK_TICK_MS,
+  createAskWatch,
+  meet,
+  parseDevices,
+  phoneName,
+  viewDevice,
+  type RememberedDevice,
+} from "../../src/shared/remembered-devices";
+import {
   PORTAL_ORIGIN_COOKIE,
   PORTAL_TOKEN_COOKIE,
   portalEligible,
@@ -822,6 +831,38 @@ async function loadLocalProfile(): Promise<LocalProfile | null> {
 // When this phone's world was moved to another device; absent while it is at
 // home here.
 const WORLD_MOVED_KEY = "odm-world-moved-at";
+const WORLD_MOVED_TO_KEY = "odm-world-moved-to";
+
+async function setWorldMoved(iso: string, to = ""): Promise<void> {
+  if (iso) await Preferences.set({ key: WORLD_MOVED_KEY, value: iso });
+  else await Preferences.remove({ key: WORLD_MOVED_KEY });
+  if (iso && to) await Preferences.set({ key: WORLD_MOVED_TO_KEY, value: to });
+  else await Preferences.remove({ key: WORLD_MOVED_TO_KEY });
+}
+
+// This phone to the player's other devices, and those it met in a move
+// (src/shared/remembered-devices.ts). Their keys fetch a whole world, so the
+// list is kept where the sign-ins are.
+const DEVICE_ID_KEY = "odm-device-id";
+const DEVICES_KEY = "odm-devices";
+
+async function deviceId(): Promise<string> {
+  const kept = (await Preferences.get({ key: DEVICE_ID_KEY })).value;
+  if (kept) return kept;
+  const made = randomSecret();
+  await Preferences.set({ key: DEVICE_ID_KEY, value: made });
+  return made;
+}
+
+async function loadDevices(): Promise<RememberedDevice[]> {
+  try {
+    return parseDevices(JSON.parse((await secretStore.get(DEVICES_KEY)) || "[]"));
+  } catch {
+    return [];
+  }
+}
+
+const saveDevices = (devices: readonly RememberedDevice[]): Promise<void> => secretStore.set(DEVICES_KEY, JSON.stringify(devices));
 
 const localWorld = createLocalWorld({
   plugin: LocalWorld,
@@ -858,10 +899,9 @@ const localWorld = createLocalWorld({
   randomSecret,
   currentShareUrl: () => shareTunnel.snapshot().url,
   movedAt: async () => (await Preferences.get({ key: WORLD_MOVED_KEY })).value ?? "",
-  async setMovedAt(iso) {
-    if (iso) await Preferences.set({ key: WORLD_MOVED_KEY, value: iso });
-    else await Preferences.remove({ key: WORLD_MOVED_KEY });
-  },
+  movedTo: async () => (await Preferences.get({ key: WORLD_MOVED_TO_KEY })).value ?? "",
+  setMovedAt: (iso) => setWorldMoved(iso),
+  devices: async () => (await loadDevices()).map(viewDevice),
 });
 
 // ---------- sharing the world on the internet ----------
@@ -1219,15 +1259,44 @@ const worldMove = createWorldMove({
     },
     resolve: resolveRoomCode,
   },
-  async setMovedAt(iso) {
-    if (iso) await Preferences.set({ key: WORLD_MOVED_KEY, value: iso });
-    else await Preferences.remove({ key: WORLD_MOVED_KEY });
+  async setMovedAt(iso, to) {
+    await setWorldMoved(iso, to);
     await localWorld.announce();
+  },
+  devices: {
+    self: async () => ({ id: await deviceId(), name: phoneName(navigator.userAgent) }),
+    trusted: async (id) => (await loadDevices()).find((device) => device.id === id && device.trusted) ?? null,
+    async meet(device) {
+      await saveDevices(meet(await loadDevices(), device));
+      await localWorld.announce();
+    },
   },
   adopt: (commit) => localWorld.adoptWorld(commit),
   randomSecret,
   emit: (status) => emit({ kind: "world-move", status }),
   onPhase: (phase) => localWorld.phase(phase),
+});
+
+// A remembered device may ask for the world while it is here. In the
+// background the web view's clock all but stops; opening the app looks at
+// once.
+let lastUsed = Date.now();
+const askWatch = createAskWatch({
+  async answering() {
+    if (worldMove.busy() || (await Preferences.get({ key: WORLD_MOVED_KEY })).value) return [];
+    const devices = (await loadDevices()).filter((device) => device.trusted);
+    return devices.length && (await loadLocalProfile()) ? devices : [];
+  },
+  lastUsed: () => lastUsed,
+  resolve: resolveRoomCode,
+  async onAsk(device, nonce) {
+    await worldMove.start({ device, nonce });
+  },
+});
+setInterval(() => void askWatch.tick(), LOOK_TICK_MS);
+void App.addListener("appStateChange", ({ isActive }) => {
+  lastUsed = Date.now();
+  if (isActive) void askWatch.poke();
 });
 
 // A world on its way to another device, or already there, is not shared from
@@ -2045,6 +2114,15 @@ const bridge: OdmBridge = {
   localMoveFind: (code) => worldMove.find(code),
   localMoveTake: () => worldMove.take(),
   localMoveLeave: () => worldMove.leave(),
+  localMoveBring: (id) => worldMove.bring(id),
+  async localDeviceTrust(id, yes) {
+    const devices = await loadDevices();
+    await saveDevices(yes ? devices.map((device) => (device.id === id ? { ...device, trusted: true } : device)) : devices.filter((device) => device.id !== id));
+    await localWorld.announce();
+  },
+  deviceUsed: () => {
+    lastUsed = Date.now();
+  },
   async localMoveScan() {
     try {
       const result = await CapacitorBarcodeScanner.scanBarcode({ hint: CapacitorBarcodeScannerTypeHint.QR_CODE });

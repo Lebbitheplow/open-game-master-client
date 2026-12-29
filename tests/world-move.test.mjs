@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { aheadTitles, createWorldMove, groupMoveCode, losesPlay, moveLink, moveUnderWay, parseMoveInput } from "../dist/shared/world-move.js";
+import { askPlace, askedCode, newAskNonce, readAsk } from "../dist/shared/remembered-devices.js";
 
 const CODE = "ABCDEFGHJKMN";
 const LAN = "http://192.168.1.20:3005";
 const PUBLIC = "https://quiet-owl.trycloudflare.com";
+
+const FRIEND = { id: "other-device-0123", name: "Pocket", key: "k".repeat(32), trusted: true };
 
 // Two halves of a device: what the move opened and shut, and a server whose
 // move the test steers.
 function device(over = {}) {
   const log = [];
   const seen = [];
-  const at = { lan: false, tunnel: false, held: false, movedAt: "", registry: new Map(), kept: null, letGo: false };
+  const at = { lan: false, tunnel: false, held: false, movedAt: "", registry: new Map(), kept: null, letGo: false, met: [] };
   const server = { move: null, posts: [], reply: {}, ...over.server };
   const request = async (method, body) => {
     if (method === "GET") {
@@ -51,7 +54,12 @@ function device(over = {}) {
       drop: async (lookup) => void at.registry.delete(lookup),
       resolve: async (lookup) => at.registry.get(lookup)?.url ?? "",
     },
-    setMovedAt: async (iso) => void (at.movedAt = iso),
+    setMovedAt: async (iso, to = "") => void ((at.movedAt = iso), (at.movedTo = to)),
+    devices: {
+      self: async () => ({ id: "this-device-0123", name: "This one" }),
+      trusted: async (id) => (id === FRIEND.id ? FRIEND : null),
+      meet: async (device) => void at.met.push(device),
+    },
     adopt: async (commit) => (await commit(request, "new-password")).owner,
     randomSecret: () => `random-${(secret += 1)}`,
     emit: (status) => seen.push(status),
@@ -98,6 +106,7 @@ test("sending opens both ways, takes the friends' codes offline, and sends their
     action: "move-offer",
     tableSecrets: { ROOM01: "secret-of-ROOM01", ROOM02: "secret-of-ROOM02" },
     lanOrigins: [LAN],
+    device: { id: "this-device-0123", name: "This one", key: "random-1" },
   });
   assert.equal(move.busy(), true);
 
@@ -269,4 +278,101 @@ test("only what the coming world lacks counts as lost", () => {
   assert.equal(losesPlay(replaces({ ahead })), true);
   assert.equal(aheadTitles(ahead.slice(0, 2), "en"), "The Hollow Crown, Salt");
   assert.equal(aheadTitles(ahead, "en"), "The Hollow Crown, Salt, Ember, +2");
+});
+
+const instant = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a remembered device that asks gets the world under the code it already knows", async () => {
+  const { move, at, server, seen } = device();
+  const nonce = newAskNonce();
+  const { status } = await move.start({ device: FRIEND, nonce });
+  assert.deepEqual([status.state, status.to, status.code, status.link], ["ready", "Pocket", "", ""], "no code for anybody to type");
+  assert.equal(server.posts[0].code, await askedCode(FRIEND.key, nonce));
+  assert.equal(server.posts[0].device.key, FRIEND.key);
+  server.move = { ...server.move, state: "moved", device: { id: FRIEND.id, name: "Pocket" } };
+  await until(() => seen.at(-1).state === "moved");
+  assert.equal(at.movedTo, FRIEND.id);
+  assert.deepEqual(at.met, [{ id: FRIEND.id, name: "Pocket", key: FRIEND.key }]);
+});
+
+test("one that asked and never came gives the world back within minutes; one that is looking does not", async () => {
+  let now = 0;
+  const away = device({ deps: () => ({ now: () => now }) });
+  await away.move.start({ device: FRIEND, nonce: newAskNonce() });
+  await instant();
+  now = 4 * 60_000;
+  await until(() => away.seen.at(-1).state === "expired");
+  assert.equal(away.server.posts.at(-1).action, "move-withdraw");
+  shut(away.at);
+
+  now = 0;
+  const here = device({ deps: () => ({ now: () => now }) });
+  await here.move.start({ device: FRIEND, nonce: newAskNonce() });
+  here.server.move = { ...here.server.move, expiresAt: "first" };
+  for (let i = 0; i < 5; i += 1) await instant();
+  here.server.move = { ...here.server.move, expiresAt: "later" };
+  now = 4 * 60_000;
+  for (let i = 0; i < 20; i += 1) await instant();
+  assert.equal(here.move.status().state, "ready");
+  await here.move.cancel();
+});
+
+test("asking leaves an ask, waits for the answer, and clears up after itself", async () => {
+  const now = Date.UTC(2026, 11, 28);
+  const { move, at, server } = device({
+    deps: () => ({ now: () => now }),
+    server: {
+      reply: {
+        "move-lookup": { status: 200, data: { lookup: "LOOKUPLOOKUP" } },
+        "move-find": { status: 200, data: { found: FOUND } },
+        "move-commit": { status: 200, data: { owner: "Mira", told: true, tableSecrets: {}, device: { id: FRIEND.id, name: "Pocket", key: FRIEND.key } } },
+      },
+    },
+  });
+  const { lookup } = await askPlace(FRIEND.key, "this-device-0123");
+  const asked = move.bring(FRIEND.id);
+  await until(() => at.registry.has(lookup));
+  const nonce = await readAsk(FRIEND.key, "this-device-0123", at.registry.get(lookup).url, now);
+  assert.notEqual(nonce, "");
+  assert.match((await move.bring(FRIEND.id)).error, /taking a world in/);
+  at.registry.set("LOOKUPLOOKUP", { url: LAN });
+  assert.deepEqual(await asked, { ok: true, found: FOUND });
+  assert.deepEqual(server.posts.at(-1), { action: "move-find", code: await askedCode(FRIEND.key, nonce), origins: [LAN] });
+  assert.equal(at.registry.has(lookup), false);
+  server.job = { id: "j1", kind: "receive", done: true, phase: "Ready", error: "" };
+  assert.equal((await move.take()).ok, true);
+  assert.equal(at.met.length, 1);
+});
+
+test("asking a device that is off, one forgotten, and a changed mind", async () => {
+  let now = 0;
+  const lookup = { "move-lookup": { status: 200, data: { lookup: "LOOKUPLOOKUP" } } };
+  const { move, at } = device({ deps: () => ({ now: () => (now += 5000) }), server: { reply: lookup } });
+  assert.match((await move.bring(FRIEND.id)).error, /did not answer/);
+  assert.equal(at.registry.size, 0);
+  assert.equal(move.busy(), false);
+  assert.match((await move.bring("nobody")).error, /not remembered/);
+
+  const patient = device({ deps: () => ({ now: () => 0 }), server: { reply: lookup } });
+  const asked = patient.move.bring(FRIEND.id);
+  await until(() => patient.at.registry.size === 1);
+  await patient.move.leave();
+  assert.deepEqual(await asked, { ok: true, found: null });
+  assert.equal(patient.at.registry.size, 0);
+  assert.equal(patient.move.busy(), false);
+
+  // An app here that is too old is said at once, not after minutes.
+  const old = device({ deps: () => ({ now: () => 0 }), server: { reply: { ...lookup, "move-find": { status: 409, data: { error: "Update the app here" } } } } });
+  old.at.registry.set("LOOKUPLOOKUP", { url: LAN });
+  assert.match((await old.move.bring(FRIEND.id)).error, /Update the app here/);
+});
+
+test("a key the other device never heard of is not kept", async () => {
+  const { move, at, server } = receiver({
+    "move-commit": { status: 200, data: { owner: "Mira", told: false, tableSecrets: {}, device: { id: FRIEND.id, name: "Pocket", key: "n".repeat(32) } } },
+  });
+  assert.equal((await move.find(moveLink(CODE, [LAN]))).ok, true);
+  server.job = { id: "j1", kind: "receive", done: true, phase: "Ready", error: "" };
+  assert.equal((await move.take()).told, false);
+  assert.deepEqual(at.met, []);
 });
