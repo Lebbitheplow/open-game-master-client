@@ -71,8 +71,10 @@ function device(over = {}) {
   return { move: createWorldMove(deps), at, log, seen, server };
 }
 
+// By the clock, not by turns of the loop: the keys are made off the main
+// thread, and a busy machine takes many turns over them.
 async function until(done) {
-  for (let turn = 0; turn < 500; turn += 1) {
+  for (const end = Date.now() + 20_000; Date.now() < end; ) {
     if (done()) return;
     await new Promise((resolve) => setImmediate(resolve));
   }
