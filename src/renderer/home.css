@@ -1639,6 +1639,8 @@ html[data-theme="light"] .tt-first > .topbar.tt-header :is(.wordmark, .brand-mar
 .media-command { display: block; margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.78rem; color: var(--ink-400); overflow-wrap: anywhere; }
 /* Move your world: the import question's two answers, side by side. */
 .transfer-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+/* A long answer wraps inside its card on a phone. */
+.transfer-actions > button { max-width: 100%; height: auto; min-height: 44px; white-space: normal; text-wrap: balance; }
 /* The code of a move, read off one screen and typed on another. */
 .move-code { font-family: var(--font-mono); font-size: clamp(1.25rem, 6vw, 1.75rem); letter-spacing: 0.08em; text-align: center; color: var(--gold-200); user-select: all; }
 .move-form { display: grid; gap: 0.6rem; }

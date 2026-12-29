@@ -8,7 +8,7 @@ import { isGameShowing } from "./game-screen.js";
 import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellPlaceholder, shellText } from "./shell-language.js";
 import { refresh, refreshFeed, state } from "./state.js";
 import { encodeQr, qrSvg } from "../shared/qr.js";
-import { MOVE_IDLE, groupMoveCode, moveUnderWay, type FoundWorld, type WorldMoveStatus } from "../shared/world-move.js";
+import { MOVE_IDLE, aheadTitles, groupMoveCode, losesPlay, moveUnderWay, type FoundWorld, type WorldMoveStatus } from "../shared/world-move.js";
 import { describePreview, formatBytes } from "../shared/world-transfer.js";
 
 type Receive =
@@ -84,6 +84,37 @@ function setReceive(next: Receive): void {
 
 const day = (iso: string): string =>
   Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleDateString(currentShellLanguage(), { dateStyle: "medium" }) : "";
+
+const moment = (iso: string): string =>
+  Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString(currentShellLanguage(), { dateStyle: "medium", timeStyle: "short" }) : "";
+
+// What is lost here when the world comes, before anything does.
+function replacedLines({ replaces, lastPlayed }: FoundWorld): HTMLElement[] {
+  if (!replaces.campaigns) return [];
+  if (!losesPlay({ replaces })) return [shellElement("p", "hint", "This device has an older copy of the same world, which it replaces.")];
+  const lines: HTMLElement[] = [];
+  const { ahead, onlyHere } = replaces;
+  const newest = ahead[0];
+  if (newest) {
+    lines.push(
+      localizeShellComputed(el("p", "hint warn"), () =>
+        formatShellText("Played on this device too, last on {here}: {titles}. The world you are bringing does not have that.", {
+          here: moment(newest.lastPlayed),
+          titles: aheadTitles(ahead, currentShellLanguage()),
+        }),
+      ),
+    );
+    if (lastPlayed) {
+      lines.push(localizeShellComputed(el("p", "hint"), () => formatShellText("It was last played on {there}.", { there: moment(lastPlayed) })));
+    }
+    lines.push(shellElement("p", "hint", "To keep what was played here, cancel, and send this device's world to the other one instead."));
+  }
+  if (onlyHere) {
+    lines.push(localizeShellComputed(el("p", "hint warn"), () => formatShellText("Campaigns only on this device that it replaces: {count}.", { count: onlyHere })));
+  }
+  lines.push(shellElement("p", "hint", "What it replaces is set aside here until your next move or import."));
+  return lines;
+}
 
 export function movedLine(): HTMLElement {
   return localizeShellComputed(el("p"), () => formatShellText("Your world moved to another device on {date}.", { date: day(state.local.movedAt ?? "") }));
@@ -249,8 +280,13 @@ function receiveNodes(): HTMLElement[] {
       return [working(() => `${shellText("Looking for your other device")}...`)];
     case "confirm": {
       const { found } = receive;
-      const bring = button("primary", "Bring it here", () => void take(), "download");
-      const nodes = [
+      // The way back comes first when something would be lost.
+      const loses = losesPlay(found);
+      const bring = loses
+        ? button("secondary", "Bring it here and replace mine", () => void take())
+        : button("primary", "Bring it here", () => void take(), "download");
+      const cancel = button(loses ? "primary" : "secondary", "Cancel", leave);
+      const nodes: HTMLElement[] = [
         shellElement("p", "", "Bring this world to this device?"),
         localizeShellComputed(el("p", "hint"), () => describePreview(found, currentShellLanguage(), formatShellText)),
         localizeShellComputed(el("p", "hint"), () =>
@@ -258,18 +294,12 @@ function receiveNodes(): HTMLElement[] {
         ),
         shellElement("p", "hint", "Friends stay in their campaigns and signed in, and the room codes stay the same."),
       ];
-      if (found.replaces.campaigns > 0) {
-        nodes.push(
-          localizeShellComputed(el("p", "hint warn"), () =>
-            formatShellText("Campaigns already on this device that it replaces: {count}. They are set aside here until your next import.", { count: found.replaces.campaigns }),
-          ),
-        );
-      }
+      nodes.push(...replacedLines(found));
       if (isGameShowing()) {
         bring.disabled = true;
         nodes.push(shellElement("p", "hint warn", "Leave the table first: the world restarts to take the new one in."));
       }
-      return [...nodes, actions(bring, button("secondary", "Cancel", leave))];
+      return [...nodes, loses ? actions(cancel, bring) : actions(bring, cancel)];
     }
     case "taking":
       return [working(phaseLine), shellElement("p", "hint", "Keep both apps open until this finishes."), ...(PAST_CANCEL.includes(phase) ? [] : [actions(button("secondary", "Cancel", leave))])];

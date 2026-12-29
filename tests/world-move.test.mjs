@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createWorldMove, groupMoveCode, moveLink, moveUnderWay, parseMoveInput } from "../dist/shared/world-move.js";
+import { aheadTitles, createWorldMove, groupMoveCode, losesPlay, moveLink, moveUnderWay, parseMoveInput } from "../dist/shared/world-move.js";
 
 const CODE = "ABCDEFGHJKMN";
 const LAN = "http://192.168.1.20:3005";
@@ -218,7 +218,7 @@ test("a server from before moves asks for an update", async () => {
   shut(at);
 });
 
-const FOUND = { name: "move-1.tar.gz", nearby: true, bytes: 5, serverVersion: "0.50.0", createdAt: "", owner: "Mira", counts: {}, replaces: { campaigns: 0 } };
+const FOUND = { name: "move-1.tar.gz", nearby: true, bytes: 5, serverVersion: "0.50.0", createdAt: "", owner: "Mira", lastPlayed: "", counts: {}, replaces: { campaigns: 0, onlyHere: 0, ahead: [] } };
 const receiver = (reply = {}) =>
   device({
     server: {
@@ -259,4 +259,14 @@ test("a code nobody offers, a wrong one, and a changed mind", async () => {
   assert.equal(server.posts.at(-1).action, "move-leave");
   assert.equal(move.busy(), false);
   assert.equal((await move.take()).ok, false);
+});
+
+test("only what the coming world lacks counts as lost", () => {
+  const replaces = (over) => ({ replaces: { campaigns: 2, onlyHere: 0, ahead: [], ...over } });
+  assert.equal(losesPlay(replaces()), false, "an older copy of the same world");
+  assert.equal(losesPlay(replaces({ onlyHere: 1 })), true);
+  const ahead = ["The Hollow Crown", "Salt", "Ember", "Tide", "Ash"].map((title) => ({ title, lastPlayed: "" }));
+  assert.equal(losesPlay(replaces({ ahead })), true);
+  assert.equal(aheadTitles(ahead.slice(0, 2), "en"), "The Hollow Crown, Salt");
+  assert.equal(aheadTitles(ahead, "en"), "The Hollow Crown, Salt, Ember, +2");
 });

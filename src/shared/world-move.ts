@@ -24,8 +24,29 @@ export interface FoundWorld {
   serverVersion: string;
   createdAt: string;
   owner: string;
+  // When somebody last played in it, "" when nobody has yet.
+  lastPlayed: string;
   counts: WorldCounts;
-  replaces: { campaigns: number };
+  // This device's own campaigns, which it replaces: how many there are, how
+  // many exist nowhere else, and those it has too but without what was last
+  // played here, newest first.
+  replaces: { campaigns: number; onlyHere: number; ahead: { title: string; lastPlayed: string }[] };
+}
+
+// Whether bringing the world here would lose anything. When it would not,
+// this device only has an older copy of the same world.
+export function losesPlay(found: Pick<FoundWorld, "replaces">): boolean {
+  return found.replaces.onlyHere > 0 || found.replaces.ahead.length > 0;
+}
+
+const TITLES_SHOWN = 3;
+
+// The campaigns with play here that the coming world lacks, as one line
+// names them: a few titles, and how many more there are.
+export function aheadTitles(ahead: FoundWorld["replaces"]["ahead"], locale?: string): string {
+  const titles = ahead.slice(0, TITLES_SHOWN).map(({ title }) => title);
+  if (ahead.length > TITLES_SHOWN) titles.push(`+${ahead.length - TITLES_SHOWN}`);
+  return new Intl.ListFormat(locale, { type: "unit" }).format(titles);
 }
 
 export interface WorldMoveStatus {
