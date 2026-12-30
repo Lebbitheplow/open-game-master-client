@@ -216,6 +216,27 @@ export const SHELL_LABELS: Record<string, readonly [de: string, fr?: string, es?
   ],
 };
 
+// Keep the known transfer errors together: a message from the OS or a
+// filename that happens to match another shell label must stay literal.
+const MOVE_ERRORS_ZH = {
+  "This device is not remembered any more. Use a code instead.": "此设备已不再被记住，请改用代码。",
+  "Could not reach the internet to ask your other device. Try again.": "无法连接互联网来联系你的另一台设备，请重试。",
+  "Your other device did not answer. Open the app there, then try again, or use a code.": "你的另一台设备没有回应。请在那台设备上打开应用后重试，或改用代码。",
+  "This world's server is too old to move worlds. Update the app, then try again.": "此世界的服务器版本过旧，不支持迁移。请更新应用后重试。",
+  "The world could not be moved.": "无法迁移世界。",
+  "Your world stopped while it was being moved. It is still here.": "迁移过程中世界停止运行。它仍在这里。",
+  "This device is taking a world in. Cancel that first.": "此设备正在接收世界，请先取消接收。",
+  "This device is sending its own world. Cancel that first.": "此设备正在发送自己的世界，请先取消发送。",
+  "This device is not on a network right now.": "此设备当前未连接网络。",
+  "Could not reach the internet to hand out a code. Try again.": "无法连接互联网来生成代码，请重试。",
+  "That is not a move code. It is 12 letters and numbers.": "这不是迁移代码。迁移代码由 12 个字母和数字组成。",
+  "No device is sending a world with that code. Check the code, and that both devices are online.": "没有设备在用此代码发送世界。请检查代码，并确认两台设备都已联网。",
+  "Could not reach the other device. Keep its app open on the code, check that both devices are online, then try again.": "无法连接另一台设备。请让该设备的应用停留在代码页面，确认两台设备都已联网，然后重试。",
+  "Lost the other device. Keep both apps open and on screen, then try again with the same code.": "与另一台设备的连接已断开。请让两台设备的应用都保持在前台，然后用同一代码重试。",
+  "This code is not good any more. Make a new one on the other device.": "此代码已失效，请在另一台设备上重新生成。",
+  "The world arrived damaged. Try again.": "收到的世界数据已损坏，请重试。",
+};
+
 // The shell's words in Simplified Chinese (discussion #1307 on the server),
 // beside SHELL_LABELS: that table holds German, French and Spanish by
 // position, and every line here has its Chinese, so it is a table of its own.
@@ -543,9 +564,6 @@ export const SHELL_ZH_SHARED: Readonly<Record<string, string>> = {
   "Your world is on its way": "你的世界正在迁移",
   "Your world is here": "你的世界已在此处",
   "Your world is on {name}": "你的世界在 {name} 上",
-  "This device is not remembered any more. Use a code instead.": "此设备已不再被记住，请改用代码。",
-  "Could not reach the internet to ask your other device. Try again.": "无法连接互联网来联系你的另一台设备，请重试。",
-  "Your other device did not answer. Open the app there, then try again, or use a code.": "你的另一台设备没有回应。请在那台设备上打开应用后重试，或改用代码。",
   "Your world moved to another device on {date}.": "你的世界已于 {date} 迁移到另一台设备。",
   "This copy stayed behind. Played on both devices, the two never join up again, and friends' room codes lead to whichever was shared last.": "这里留下的是旧副本。如果在两台设备上分别游玩，两份进度将无法合并，好友的房间代码会指向最后分享的那一份。",
   "On your other device, open Settings, Move your world, then Receive, and type this code or scan it.": "在另一台设备上打开“设置”中的“迁移世界”，选择“接收”，然后输入或扫描此代码。",
@@ -587,19 +605,7 @@ export const SHELL_ZH_SHARED: Readonly<Record<string, string>> = {
   "Downloading": "正在下载",
   "Downloading: {percent}%": "正在下载：{percent}%",
   "Your world is being moved to another device.": "你的世界正在迁移到另一台设备。",
-  "This world's server is too old to move worlds. Update the app, then try again.": "此世界的服务器版本过旧，不支持迁移。请更新应用后重试。",
-  "The world could not be moved.": "无法迁移世界。",
-  "Your world stopped while it was being moved. It is still here.": "迁移过程中世界停止运行。它仍在这里。",
-  "This device is taking a world in. Cancel that first.": "此设备正在接收世界，请先取消接收。",
-  "This device is sending its own world. Cancel that first.": "此设备正在发送自己的世界，请先取消发送。",
-  "This device is not on a network right now.": "此设备当前未连接网络。",
-  "Could not reach the internet to hand out a code. Try again.": "无法连接互联网来生成代码，请重试。",
-  "That is not a move code. It is 12 letters and numbers.": "这不是迁移代码。迁移代码由 12 个字母和数字组成。",
-  "No device is sending a world with that code. Check the code, and that both devices are online.": "没有设备在用此代码发送世界。请检查代码，并确认两台设备都已联网。",
-  "Could not reach the other device. Keep its app open on the code, check that both devices are online, then try again.": "无法连接另一台设备。请让该设备的应用停留在代码页面，确认两台设备都已联网，然后重试。",
-  "Lost the other device. Keep both apps open and on screen, then try again with the same code.": "与另一台设备的连接已断开。请让两台设备的应用都保持在前台，然后用同一代码重试。",
-  "This code is not good any more. Make a new one on the other device.": "此代码已失效，请在另一台设备上重新生成。",
-  "The world arrived damaged. Try again.": "收到的世界数据已损坏，请重试。",
+  ...MOVE_ERRORS_ZH,
   "Export world": "导出世界",
   "Import world": "导入世界",
   "Every campaign, account, picture and narration in one file": "将所有战役、账户、图片和旁白导出为一个文件",
@@ -809,7 +815,66 @@ export const SHELL_ZH_SHARED: Readonly<Record<string, string>> = {
   "Gathering the summary": "正在收集摘要信息",
 };
 
-// Only the lines above are shared with the Turkish and Russian catalogs.
+const TRANSFER_ERRORS_ZH = {
+  "The world is already being packed or checked. Wait for it to finish.": "正在打包或检查世界，请等待操作完成。",
+  "The database copy failed its integrity check.": "数据库副本未通过完整性检查。",
+  "The world could not be packed.": "无法打包世界。",
+  "This is not a world archive: its manifest is not readable.": "无法读取文件清单，请选择有效的世界压缩包。",
+  "This is not an Open Game Master world archive.": "这不是 Open Game Master 的世界压缩包。",
+  "This world archive was made by a different version of the format. Update the app, then try again.": "此世界压缩包的格式版本不兼容，请更新应用后重试。",
+  "The archive's manifest lists a file it should not.": "压缩包清单中列出了不允许包含的文件。",
+  "The archive has no database.": "压缩包中缺少数据库。",
+  "The picked file did not arrive. Try again.": "未收到所选文件，请重试。",
+  "The archive does not match its own manifest.": "压缩包内容与文件清单不符。",
+  "The archive is missing files its manifest lists.": "压缩包中缺少清单列出的文件。",
+  "The archive's database is damaged.": "压缩包中的数据库已损坏。",
+  "The archive's world has no owner account.": "压缩包中的世界没有所有者账户。",
+  "The archive's database does not match its manifest.": "压缩包中的数据库与清单不符。",
+  "That is not a staged import.": "此文件尚未准备好导入。",
+  "The archive could not be checked.": "无法检查压缩包。",
+  "Check the archive first.": "请先检查压缩包。",
+  "The app's password for the owner is missing.": "应用缺少世界所有者的登录密码。",
+  "The checked archive is gone. Pick it again.": "找不到已检查的压缩包，请重新选择。",
+  "The re-keyed database failed its integrity check.": "更换密钥后，数据库未通过完整性检查。",
+  "The world could not be swapped in; the previous one is back in place. Restart the app.": "无法替换世界，已恢复原来的世界。请重启应用。",
+  "Wait for the world to finish packing or checking.": "请等待世界打包或检查完成。",
+  "This world is already being moved.": "这个世界正在迁移中。",
+  "The world has not been sent.": "世界尚未发送。",
+  "Too many tries. Wait a minute.": "尝试次数过多，请等一分钟再试。",
+  "Another device is already using this code. Make a new one on the device that has the world.": "另一台设备正在使用此代码，请在存有世界的设备上重新生成代码。",
+  "No such part of the world.": "找不到请求的世界数据片段。",
+  "The move was called off.": "已取消迁移。",
+  "The packed world ended early.": "世界压缩包不完整。",
+  "This device ran out of space for the world. Free some, then try again.": "此设备没有足够的空间存放世界。请腾出空间后重试。",
+  "The world could not be saved on this device.": "无法在此设备上保存世界。",
+  "Enter the code again.": "请重新输入迁移代码。",
+  "The world could not be fetched.": "无法从另一台设备获取世界。",
+  "Lost track of the world while it was being moved.": "迁移时无法继续获取世界的传输状态。",
+  "Moving the world took too long.": "迁移世界超时。",
+  "The world could not be swapped in.": "无法替换当前世界。",
+  "The world was swapped in, but its owner is unknown.": "已替换世界，但无法确定世界的所有者。",
+  "The world did not answer.": "世界没有响应。",
+  "Something went wrong.": "出了点问题。",
+  "The world could not be found.": "找不到世界。",
+  "The world was packed, but the file is missing.": "世界已打包，但找不到压缩包。",
+  "Pick a world file first.": "请先选择世界文件。",
+  "Sharing failed.": "分享失败。",
+  "This build cannot move worlds.": "此版本不支持迁移世界。",
+  "Your world has no owner yet.": "你的世界还没有所有者。",
+  "That QR code does not move a world.": "这不是迁移世界用的二维码。",
+  "The world transfer failed.": "世界迁移失败。",
+  "Could not make room for the file.": "无法创建用于存放文件的文件夹。",
+  "The file could not be opened.": "无法打开文件。",
+  "The file could not be copied.": "无法复制文件。",
+  "The packed world is missing.": "找不到世界压缩包。",
+  "That place cannot be written to.": "无法写入所选位置。",
+  "The world could not be saved there.": "无法将世界保存到所选位置。",
+  "Your world is taking longer than usual to wake. Nothing is lost: try again in a moment.": "这次唤醒世界所需的时间比平时长。没有内容丢失，请稍后重试。",
+  "Your world would not let this device back in.": "此设备无法重新进入你的世界。",
+  "This app cannot let you back into your world. Update the app.": "当前应用无法让你重新进入世界，请更新应用。",
+};
+
+// Only SHELL_ZH_SHARED is shared with the Turkish and Russian catalogs.
 // Extra shell copy can be translated independently in each language.
 export const SHELL_ZH: Readonly<Record<string, string>> = {
   ...SHELL_ZH_SHARED,
@@ -1054,6 +1119,16 @@ export const SHELL_ZH: Readonly<Record<string, string>> = {
   "Gemma 4 12B (quantization-aware): a capable narrator when the story model cannot fit.": "如果无法加载故事模型，可使用擅长叙事的 Gemma 4 12B（量化感知版）。",
   "Utility model": "辅助模型",
   "Qwen3.5-4B: a small helper for summaries beside the story model.": "Qwen3.5-4B 是搭配故事模型使用的小型模型，负责生成摘要。",
+  ...TRANSFER_ERRORS_ZH,
+  "Fingerprinting {current} of {total} files": "正在计算文件校验值（{current}/{total}）",
+  "Packing {current} of {total} files": "正在打包文件（{current}/{total}）",
+  "Checking {current} of {total} files": "正在检查文件（{current}/{total}）",
+  "This world needs about {size} MB free on this device to import.": "导入这个世界需要在此设备上预留约 {size} MB 的可用空间。",
+  "This world needs about {size} MB free on this device.": "这个世界需要此设备有约 {size} MB 的可用空间。",
+  "Not enough room on this phone for that file: it needs about {size} MB and {free} MB is free.": "手机空间不足。此文件约需 {size} MB，当前仅有 {free} MB 可用。",
+  "This world was saved by a newer Open Game Master ({version}). Update the app, then import it.": "此世界由较新版本的 Open Game Master（{version}）保存。请先更新应用再导入。",
+  "The other device has a newer Open Game Master ({version}). Update the app here, then try again.": "另一台设备上的 Open Game Master 版本较新（{version}）。请更新本机应用后重试。",
+  "{file} is damaged: its fingerprint does not match.": "文件“{file}”已损坏，校验值不符。",
   "Copying the database": "正在复制数据库",
   "Leaving out passwords and keys": "正在排除密码与密钥",
   "Finding pictures, narration and world packs": "正在查找图片、旁白和世界包",
@@ -2318,6 +2393,33 @@ export function formatShellText(
     const value = values[name];
     return typeof value === "number" && language !== "en" ? new Intl.NumberFormat(language).format(value) : String(value);
   });
+}
+
+// Device worlds send the counters already inside the sentence. Keep the
+// original phase for cancellation, and translate only at paint time.
+export function transferPhaseText(phase: string, language = currentShellLanguage()): string {
+  const files = /^(Fingerprinting|Packing|Checking) (\d+) of (\d+) files$/.exec(phase);
+  if (!files) return shellText(phase, language);
+  return formatShellText(`${files[1]} {current} of {total} files`, { current: files[2]!, total: files[3]! }, language);
+}
+
+// The archive, the other device and Android's file picker report different
+// details. Capture only complete messages, never part of a filename.
+export function transferErrorText(error: string, language = currentShellLanguage()): string {
+  if (Object.hasOwn(MOVE_ERRORS_ZH, error) || Object.hasOwn(TRANSFER_ERRORS_ZH, error)) return shellText(error, language);
+  const space = /^This world needs about (\d+) MB free on this device( to import)?\.$/.exec(error);
+  if (space) return formatShellText(space[2]
+    ? "This world needs about {size} MB free on this device to import."
+    : "This world needs about {size} MB free on this device.", { size: space[1]! }, language);
+  const phone = /^Not enough room on this phone for that file: it needs about (\d+) MB and (\d+) MB is free\.$/.exec(error);
+  if (phone) return formatShellText("Not enough room on this phone for that file: it needs about {size} MB and {free} MB is free.", { size: phone[1]!, free: phone[2]! }, language);
+  const saved = /^This world was saved by a newer Open Game Master \(([^()]+)\)\. Update the app, then import it\.$/.exec(error);
+  if (saved) return formatShellText("This world was saved by a newer Open Game Master ({version}). Update the app, then import it.", { version: saved[1]! }, language);
+  const other = /^The other device has a newer Open Game Master \(([^()]+)\)\. Update the app here, then try again\.$/.exec(error);
+  if (other) return formatShellText("The other device has a newer Open Game Master ({version}). Update the app here, then try again.", { version: other[1]! }, language);
+  const damaged = /^(.+) is damaged: its fingerprint does not match\.$/.exec(error);
+  if (damaged) return formatShellText("{file} is damaged: its fingerprint does not match.", { file: damaged[1]! }, language);
+  return error;
 }
 
 // These stay bound to the same node so a live language switch never rewrites

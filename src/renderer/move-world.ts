@@ -6,7 +6,7 @@
 import { shellButton as button, el, shellElement, shellInput, spinner } from "./dom.js";
 import { isGameShowing } from "./game-screen.js";
 import type { DeviceView } from "../shared/remembered-devices.js";
-import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellPlaceholder, shellText } from "./shell-language.js";
+import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellPlaceholder, shellText, transferErrorText, transferPhaseText } from "./shell-language.js";
 import { refresh, refreshFeed, state } from "./state.js";
 import { encodeQr, qrSvg } from "../shared/qr.js";
 import { MOVE_IDLE, aheadTitles, groupMoveCode, losesPlay, moveUnderWay, type FoundWorld, type WorldMoveStatus } from "../shared/world-move.js";
@@ -75,7 +75,7 @@ export function worldMovePhase(next: string): void {
 
 const phaseLine = (): string => {
   const percent = /^Downloading: (\d+)%$/.exec(phase)?.[1];
-  return percent ? formatShellText("Downloading: {percent}%", { percent }) : `${shellText(phase)}...`;
+  return percent ? formatShellText("Downloading: {percent}%", { percent }) : `${transferPhaseText(phase)}...`;
 };
 
 const sendingText = (): string =>
@@ -83,7 +83,7 @@ const sendingText = (): string =>
     ? `${formatShellText("Waiting for {name}", { name: send.to })}...`
     : send.state === "sending"
     ? formatShellText("Sending your world: {percent}%", { percent: send.percent })
-    : `${shellText(send.phase)}...`;
+    : `${transferPhaseText(send.phase)}...`;
 
 function setReceive(next: Receive): void {
   receive = next;
@@ -262,7 +262,7 @@ function sendNodes(): HTMLElement[] {
     case "expired":
       return [shellElement("p", "hint", "Nobody used the code in time. Your world is still here.")];
     case "error":
-      return [localizeShellComputed(el("p", "error tt-shake"), () => shellText(send.error))];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => transferErrorText(send.error))];
     case "moved":
     case "idle":
       return state.local.movedAt
@@ -399,7 +399,7 @@ function receiveNodes(): HTMLElement[] {
   }
 }
 
-const errorText = (message: string) => () => shellText(message);
+const errorText = (message: string) => () => transferErrorText(message);
 
 // The two rows and what is happening under them, for the Move your world
 // card. `quiet` says the file half of the card is not busy; `painted` lets

@@ -7,6 +7,7 @@ import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
   APP_LANGUAGES, SHELL_LABELS, SHELL_RU, SHELL_TR, SHELL_ZH, SHELL_ZH_SHARED, appLanguage, formatShellText, isAppLanguageChoice, readAppLanguageChoice, shellText,
   localizeShellComputed, localizeShellLabel, localizeShellPlaceholder, localizeShellText, localizeShellTitle, messageText, shellFailure, syncShellLanguage,
+  transferErrorText, transferPhaseText,
 } from "../src/renderer/shell-language.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -211,6 +212,42 @@ test("Chinese covers the tour, drawer, sharing, media, model setup and update la
   }
 });
 
+test("a world transfer localizes the embedded counters in both directions", () => {
+  for (const [phase, zh] of [
+    ["Fingerprinting 1 of 1943 files", "正在计算文件校验值（1/1943）"],
+    ["Packing 2 of 1943 files", "正在打包文件（2/1943）"],
+    ["Checking 1943 of 1943 files", "正在检查文件（1943/1943）"],
+    ["Copying the database", "正在复制数据库"],
+  ]) {
+    assert.equal(transferPhaseText(phase, "zh"), zh);
+    for (const lang of ["en", "de", "es", "fr", "tr", "ru"]) assert.equal(transferPhaseText(phase, lang), shellText(phase, lang));
+  }
+  assert.equal(transferPhaseText("Packing 1 of 2 files failed", "zh"), "Packing 1 of 2 files failed");
+});
+
+test("only known world transfer failures are translated, keeping filenames, versions and both space figures", () => {
+  for (const [error, zh] of [
+    ["The archive has no database.", "压缩包中缺少数据库。"],
+    ["The world could not be swapped in; the previous one is back in place. Restart the app.", "无法替换世界，已恢复原来的世界。请重启应用。"],
+    ["Another device is already using this code. Make a new one on the device that has the world.", "另一台设备正在使用此代码，请在存有世界的设备上重新生成代码。"],
+    ["That QR code does not move a world.", "这不是迁移世界用的二维码。"],
+    ["This world needs about 2048 MB free on this device to import.", "导入这个世界需要在此设备上预留约 2048 MB 的可用空间。"],
+    ["This world needs about 64 MB free on this device.", "这个世界需要此设备有约 64 MB 的可用空间。"],
+    ["Not enough room on this phone for that file: it needs about 512 MB and 0 MB is free.", "手机空间不足。此文件约需 512 MB，当前仅有 0 MB 可用。"],
+    ["This world was saved by a newer Open Game Master (0.51.1). Update the app, then import it.", "此世界由较新版本的 Open Game Master（0.51.1）保存。请先更新应用再导入。"],
+    ["The other device has a newer Open Game Master (0.51.1). Update the app here, then try again.", "另一台设备上的 Open Game Master 版本较新（0.51.1）。请更新本机应用后重试。"],
+    ["pictures/Settings {name}.png is damaged: its fingerprint does not match.", "文件“pictures/Settings {name}.png”已损坏，校验值不符。"],
+  ]) {
+    assert.equal(transferErrorText(error, "zh"), zh);
+    for (const lang of ["en", "de", "es", "fr", "tr", "ru"]) assert.equal(transferErrorText(error, lang), error);
+  }
+  for (const text of ["Settings", "constructor", "ENOENT: The archive has no database.", "Check the archive first.\nDetails"]) {
+    assert.equal(transferErrorText(text, "zh"), text);
+  }
+  const shared = "The world could not be moved.";
+  for (const lang of ["zh", "en", "de", "es", "fr", "tr", "ru"]) assert.equal(transferErrorText(shared, lang), shellText(shared, lang));
+});
+
 test("a failed request follows live language changes while host errors stay literal", (t) => {
   let lang = "zh";
   const saved = { document: globalThis.document, window: globalThis.window };
@@ -227,11 +264,15 @@ test("a failed request follows live language changes while host errors stay lite
   // Even if the server returned a sentence identical to a shell key, it owns its wording.
   messages.push(keys[0]);
   const rows = messages.map((message) => localizeShellComputed({ dataset: {} }, () => messageText(message)));
-  const root = { querySelectorAll: (selector) => selector === "[data-shell-computed]" ? rows : [] };
+  const phase = localizeShellComputed({ dataset: {} }, () => transferPhaseText("Packing 1 of 2 files"));
+  const failure = localizeShellComputed({ dataset: {} }, () => transferErrorText("The archive has no database."));
+  const root = { querySelectorAll: (selector) => selector === "[data-shell-computed]" ? [...rows, phase, failure] : [] };
   for (lang of ["zh", "en", "de", "es", "fr", "zh", "ru", "tr", "zh", "auto"]) {
     syncShellLanguage(root);
     keys.forEach((key, i) => assert.equal(rows[i].textContent, shellText(key, lang === "auto" ? "en" : lang)));
     assert.equal(rows.at(-1).textContent, keys[0]);
+    assert.equal(phase.textContent, lang === "zh" ? "正在打包文件（1/2）" : "Packing 1 of 2 files");
+    assert.equal(failure.textContent, lang === "zh" ? "压缩包中缺少数据库。" : "The archive has no database.");
   }
 });
 
