@@ -75,11 +75,15 @@ test("shell navigation and first-run AI choices use the selected language", () =
 // met "Votre première histoire" in one and "Ton premier conte" in the other.
 test("shell words read as the server's catalogs read them", { skip: !fs.existsSync(path.join(catalogDir, "fr.json")) }, () => {
   const catalogs = { de: 0, fr: 1, es: 2 };
+  // A catalog may mark where a long word breaks in a narrow heading (a soft
+  // hyphen). The shell's labels stand in one-line menus, some of them the
+  // system's own, which can draw that mark, so they are written without it.
+  const plain = (text) => text.replaceAll("\u00ad", "");
   for (const [language, index] of Object.entries(catalogs)) {
     const { messages } = JSON.parse(fs.readFileSync(path.join(catalogDir, `${language}.json`), "utf8"));
     for (const [key, values] of Object.entries(SHELL_LABELS)) {
       // A line a language does not carry yet reads English in the shell.
-      if (values[index] !== undefined && Object.hasOwn(messages, key)) assert.equal(values[index], messages[key], `${language} "${key}"`);
+      if (values[index] !== undefined && Object.hasOwn(messages, key)) assert.equal(values[index], plain(messages[key]), `${language} "${key}"`);
     }
   }
 });
