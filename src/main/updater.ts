@@ -490,6 +490,18 @@ async function moveFile(from: string, to: string): Promise<void> {
   }
 }
 
+// Removes a folder that may hold an app bundle. Electron's own fs reads a
+// .asar file as a folder, so its rm walks into app.asar, never deletes it
+// and fails on the folder around it (ENOTEMPTY). original-fs is the same
+// module without that; plain node (the unit tests) needs no stand-in.
+async function removeTree(target: string): Promise<void> {
+  const { rm } = process.versions.electron ? (await import("original-fs")).promises : await import("node:fs/promises");
+  await rm(target, { recursive: true, force: true });
+}
+
+// The folder beside the Mac bundle a new build unpacks into, by version.
+const STAGING_PREFIX = ".odm-update-";
+
 // Does an AppImage's file name carry a version? Such a file gives way to the
 // next version's file on update; any other name is kept (and so is a Steam
 // shortcut to it, src/main/steam-shortcut.ts).
@@ -823,7 +835,7 @@ export class Updater {
   private async swapBundle(file: string, version: string): Promise<void> {
     const host = this.host!;
     const pathModule = await import("node:path");
-    const { mkdir, readdir, rm } = await import("node:fs/promises");
+    const { mkdir, readdir } = await import("node:fs/promises");
     const running = pathModule.resolve(host.execPath, "../../..");
     const adrift =
       running.includes("/AppTranslocation/") ||
@@ -847,9 +859,15 @@ export class Updater {
     });
     // Beside the bundle, the swap is one rename on the same disk; the
     // elevated move starts from a folder this account can write.
-    const staging = pathModule.join(elevated ? pathModule.dirname(file) : parent, `.odm-update-${version}`);
+    const stagingParent = elevated ? pathModule.dirname(file) : parent;
+    const staging = pathModule.join(stagingParent, `${STAGING_PREFIX}${version}`);
     let target = bundle;
-    await rm(staging, { recursive: true, force: true });
+    await removeTree(staging);
+    // Versions up to 0.42.1 could not delete the staging folder of an update
+    // that failed (removeTree), and it is hidden, so nobody else would.
+    for (const entry of await readdir(stagingParent).catch(() => [])) {
+      if (entry.startsWith(STAGING_PREFIX)) await this.sweep(pathModule.join(stagingParent, entry));
+    }
     await mkdir(staging, { recursive: true });
     try {
       const { code, stderr } = await host.run("ditto", ["-x", "-k", file, staging]);
@@ -861,7 +879,7 @@ export class Updater {
       if (elevated) await this.moveBundleAsAdmin(fresh, bundle, target, version);
       else await this.moveBundle(fresh, bundle, target);
     } finally {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      await this.sweep(staging);
     }
     await this.discard(file);
     this.installed(version);
@@ -877,11 +895,11 @@ export class Updater {
   // was renamed) that is already there, a copy installed by hand, steps
   // aside the same way.
   private async moveBundle(fresh: string, bundle: string, target: string): Promise<void> {
-    const { rename, rm } = await import("node:fs/promises");
+    const { rename } = await import("node:fs/promises");
     const retired = `${bundle}.old`;
     const displaced = `${target}.old`;
     const setAside = async (from: string, to: string): Promise<boolean> => {
-      await rm(to, { recursive: true, force: true });
+      await removeTree(to);
       try {
         await rename(from, to);
         return true;
@@ -900,8 +918,14 @@ export class Updater {
       if (hadOld) await rename(retired, bundle).catch(() => undefined);
       throw err;
     }
-    await rm(retired, { recursive: true, force: true }).catch(() => undefined);
-    if (hadTarget) await rm(displaced, { recursive: true, force: true }).catch(() => undefined);
+    await this.sweep(retired);
+    if (hadTarget) await this.sweep(displaced);
+  }
+
+  // Clears what an update left behind. The update itself stands either way,
+  // so a leftover that will not go is only written to the log.
+  private async sweep(target: string): Promise<void> {
+    await removeTree(target).catch((err: unknown) => this.note(`Could not remove ${target}: ${reason(err)}`));
   }
 
   // The same steps as one shell command run by osascript with
