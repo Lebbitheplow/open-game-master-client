@@ -32,6 +32,7 @@ const built = fs
   .readdirSync(outDir)
   .filter((name) => name.endsWith(".mjs"))
   .map((name) => path.join(outDir, name));
-const result = spawnSync(process.execPath, ["--test", ...built], { stdio: "inherit" });
+// From the mobile folder, so a test can read the page it is about.
+const result = spawnSync(process.execPath, ["--test", ...built], { stdio: "inherit", cwd: mobile });
 fs.rmSync(outDir, { recursive: true, force: true });
 process.exit(result.status ?? 1);

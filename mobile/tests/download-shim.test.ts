@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   bridgeableHref,
@@ -276,4 +277,13 @@ test("noticeText only surfaces the shell's download notices", () => {
   assert.equal(noticeText({ odmBle: "reply", id: 1 }), "");
   assert.equal(noticeText(null), "");
   assert.equal(noticeText({ type: "odm-download-notice", message: 5 }), "");
+});
+
+// The shim reads a blob: link with the page's own fetch, and the page's
+// policy decides whether it may. Without blob: every file the page makes
+// itself (a character sheet, a PDF book) ended in "Failed to fetch".
+test("the app's page lets the shim read the files it makes", () => {
+  const page = readFileSync("src/index.html", "utf8");
+  const connect = /connect-src ([^;"]*)/.exec(page)?.[1]?.split(/\s+/) ?? [];
+  assert.ok(connect.includes("blob:"), `connect-src allows blob: (${connect.join(" ")})`);
 });
