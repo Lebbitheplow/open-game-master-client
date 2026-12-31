@@ -24,7 +24,7 @@ import { GUIDE_URL, renderHelp } from "./help.js";
 import { openLocal, shareRow } from "./local.js";
 import { moveWorldBusy, moveWorldOffered, moveWorldRows } from "./move-world.js";
 import { renderLocalAi } from "./local-ai.js";
-import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellText, type ShellMessage } from "./shell-language.js";
+import { currentShellLanguage, formatShellText, localizeShellComputed, localizeShellLabel, localizeShellText, messageText, shellText, transferErrorText, transferPhaseText, type ShellMessage } from "./shell-language.js";
 import { DEVICE, isAndroid, refresh, refreshFeed, state } from "./state.js";
 import { PAD_LEGEND, deckStatusLine, type DeckChoice } from "../shared/deck.js";
 import { describePreview, formatBytes, type WorldPreview } from "../shared/world-transfer.js";
@@ -320,7 +320,7 @@ const transfer: {
 // stands, without a repaint.
 export function worldTransferPhase(phase: string): void {
   transfer.phase = phase;
-  if (transfer.phaseText) localizeShellComputed(transfer.phaseText, () => ` ${shellText(phase)}...`);
+  if (transfer.phaseText) localizeShellComputed(transfer.phaseText, () => ` ${transferPhaseText(phase)}...`);
 }
 
 function transferNote(note: TransferNote): HTMLElement[] {
@@ -329,7 +329,7 @@ function transferNote(note: TransferNote): HTMLElement[] {
       return [];
     case "working": {
       const line = el("p", "hint memory-working");
-      transfer.phaseText = localizeShellComputed(el("span"), () => ` ${shellText(transfer.phase || (note.action === "export" ? "Packing your world" : "Opening the file"))}...`);
+      transfer.phaseText = localizeShellComputed(el("span"), () => ` ${transferPhaseText(transfer.phase || (note.action === "export" ? "Packing your world" : "Opening the file"))}...`);
       line.append(spinner(), transfer.phaseText);
       return [line, shellElement("p", "hint", "Keep the app open until this finishes.")];
     }
@@ -365,7 +365,7 @@ function transferNote(note: TransferNote): HTMLElement[] {
         )),
       ];
     case "error":
-      return [el("p", "error tt-shake", note.message)];
+      return [localizeShellComputed(el("p", "error tt-shake"), () => transferErrorText(note.message))];
   }
 }
 
