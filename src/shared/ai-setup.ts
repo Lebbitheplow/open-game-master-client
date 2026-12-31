@@ -49,12 +49,18 @@ export function keyProvider(id: string): KeyProvider {
 // An address the way the server stores one (its normalizeBaseUrl): scheme,
 // host, port and a version segment. People paste a bare host, a /v1 base or
 // the whole /chat/completions endpoint, and all three mean the same server.
+// Some serve the OpenAI protocol further under their version (DeepInfra
+// "/v1/openai", Google "/v1beta/openai", Cloudflare's AI Gateway
+// "/v1/<account>/<gateway>/openai"), so theirs are whole as they are. The
+// server's rule is src/lib/api-root-logic.ts there.
+const VERSIONED = /\/v\d+(?:(?:alpha|beta)\d*)?(?:\/|$)/;
+
 export function normalizeBaseUrl(input: string): string {
   let text = input.trim();
   if (!text) return "";
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
   text = text.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "").replace(/\/models$/i, "").replace(/\/+$/, "");
-  return /\/v\d+$/.test(text) ? text : `${text}/v1`;
+  return VERSIONED.test(text) ? text : `${text}/v1`;
 }
 
 function hostnameOf(url: unknown): string {

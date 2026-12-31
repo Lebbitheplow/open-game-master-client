@@ -79,6 +79,13 @@ test("another provider's key tells the story at its own address and leaves the p
   assert.equal("images" in built.patch, false);
   const typed = keyPatch({ ...setup("key-1", "model-x"), provider: "other", baseUrl: "llm.example.com" }, NO_SAVED_AI);
   assert.equal(typed.patch.text.customBaseUrl, "https://llm.example.com/v1");
+  // Addresses as DeepInfra's and Google's documentation gives them: a /v1
+  // added after either is an address that does not exist.
+  for (const documented of ["https://api.deepinfra.com/v1/openai", "https://generativelanguage.googleapis.com/v1beta/openai", "https://gateway.ai.cloudflare.com/v1/acct/gate/openai"]) {
+    const kept = keyPatch({ ...setup("key-1", "model-x"), provider: "other", baseUrl: `${documented}/` }, NO_SAVED_AI);
+    assert.equal(kept.patch.text.customBaseUrl, documented);
+    assert.equal(kept.patch.text.utilityBaseUrl, documented);
+  }
   assert.deepEqual(keyPatch({ ...setup("key-1", "model-x"), provider: "other", baseUrl: " " }, NO_SAVED_AI), {
     error: "Enter your provider's address, as its documentation gives it.",
   });
