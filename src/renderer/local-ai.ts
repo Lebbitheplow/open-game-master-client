@@ -16,7 +16,7 @@ import {
   KEY_PROVIDERS,
   LOCAL_AI_MINIMUM_GB,
   REQUIREMENTS_URL,
-  keyBaseUrl,
+  isHomeServer, keyBaseUrl,
   keyProvider,
   keySwitch,
   localAiFit,
@@ -135,7 +135,7 @@ export function renderLocalAi(fromHome = false, aiStatus: LocalAiStatus | null =
     choice(
       "key",
       "An OpenAI-compatible API key",
-      "Pick your provider (OpenAI, OpenRouter, Groq, DeepSeek and more) and paste its key. No GPU needed; each turn is billed to the key.",
+      "Pick your provider (OpenAI, OpenRouter, Groq, DeepSeek and more) and paste its key; each turn is billed to it. Or give the address of a model server you run yourself.",
       () => renderKeyForm(),
     ),
   );
@@ -714,19 +714,22 @@ function renderKeyForm(saved: SavedAi | null = null): void {
       .localAiSaved()
       .catch(() => null)
       .then((answer) => {
-        if (answer?.keySaved && state.screenName === "local-ai-key" && !keyFormTouched) {
+        if ((answer?.keySaved || answer?.baseUrl) && state.screenName === "local-ai-key" && !keyFormTouched) {
           renderKeyForm(answer);
         }
       });
   }
-  const savedProvider: KeyProviderId = saved?.keySaved ? providerForUrl(saved.baseUrl) : "openai";
+  const savedProvider: KeyProviderId = saved?.keySaved || saved?.baseUrl ? providerForUrl(saved.baseUrl) : "openai";
   const form = el("form");
+  // The address may be typed without its http://, which the browser's own check
+  // of a url field refuses before the form ever hears of it.
+  form.noValidate = true;
 
   const providerLabel = el("label");
   providerLabel.append(shellElement("span", "", "Provider"));
   const providerField = el("select");
   for (const entry of KEY_PROVIDERS) {
-    const option = entry.id === "other" ? shellElement("option", "", "Another provider") : el("option", "", entry.label);
+    const option = entry.id === "other" ? shellElement("option", "", "Another provider, or your own server") : el("option", "", entry.label);
     option.value = entry.id;
     providerField.append(option);
   }
@@ -736,7 +739,7 @@ function renderKeyForm(saved: SavedAi | null = null): void {
   addressField.placeholder = "https://api.example.com/v1";
   addressField.autocomplete = "off";
   addressField.spellcheck = false;
-  const addressHint = shellElement("p", "hint", "Where the provider's OpenAI-compatible API answers, as its documentation gives it.");
+  const addressHint = shellElement("p", "hint", "Where its OpenAI-compatible API answers: as the provider's documentation gives it, or your own server's, such as http://192.168.1.20:8080/v1.");
   const getKey = el("a", "key-link");
   getKey.target = "_blank";
   getKey.rel = "noopener noreferrer";
@@ -774,6 +777,8 @@ function renderKeyForm(saved: SavedAi | null = null): void {
   // The saved key stands only at the address it was saved for: another
   // provider's form asks for its own key.
   const keptHere = () => saved?.keySaved === true && sameKeyHost(saved.baseUrl, address());
+  // A model server the player runs: its key is asked for only if it has one.
+  const homeServer = () => chosen().id === "other" && isHomeServer(address());
   const isOpenAiPick = () => chosen().id === "openai";
   const offerFast = () => {
     speed.offer(isOpenAiPick() && openAiFastModel(model.value()));
@@ -790,7 +795,8 @@ function renderKeyForm(saved: SavedAi | null = null): void {
       localizeShellText(listing, "Enter the provider's address to see the models its key can use.");
       return;
     }
-    localizeShellText(listing, "Listing the models your key can use…");
+    const home = homeServer();
+    localizeShellText(listing, home ? "Listing the server's models…" : "Listing the models your key can use…");
     void window.odm
       .localAiModels(apiKey, baseUrl)
       .catch(() => ({ ok: false as const, error: "Your key's models could not be listed." }))
@@ -807,7 +813,9 @@ function renderKeyForm(saved: SavedAi | null = null): void {
         model.fill(result.models, result.recommended);
         utility.fill(result.models, result.recommended);
         offerFast();
-        localizeShellComputed(listing, () => result.models.length
+        localizeShellComputed(listing, () => home
+          ? formatShellText("Models on this server that can tell the story: {count}.", { count: result.models.length })
+          : result.models.length
           ? formatShellText("Your key lists {count} models that can tell the story.", { count: result.models.length })
           : shellText("Your key lists no models that can tell the story."));
       });
@@ -825,7 +833,7 @@ function renderKeyForm(saved: SavedAi | null = null): void {
       getKey.href = provider.keyUrl;
       localizeShellComputed(getKey, () => formatShellText("Get a key from {provider}", { provider: provider.label }));
     }
-    localizeShellPlaceholder(keyField, keptHere() ? "Saved on this device. Blank keeps it." : provider.keyPlaceholder || "Your provider's API key");
+    localizeShellPlaceholder(keyField, keptHere() ? "Saved on this device. Blank keeps it." : homeServer() ? "Blank if your server has none" : provider.keyPlaceholder || "Your provider's API key");
     const openAi = isOpenAiPick();
     narrateRow.hidden = !openAi;
     localizeShellText(tuningSummary, openAi ? "Optional tuning: helper model and speed" : "Optional tuning: helper model");
@@ -833,7 +841,9 @@ function renderKeyForm(saved: SavedAi | null = null): void {
       scope,
       openAi
         ? "One key for this whole device: every campaign here uses it, new or old, for the story and for pictures."
-        : "One key for this whole device: every campaign here uses it, new or old, for the story. Pictures stay as they are.",
+        : homeServer()
+          ? "One server for this whole device: every campaign here uses it, new or old, for the story. Pictures stay as they are."
+          : "One key for this whole device: every campaign here uses it, new or old, for the story. Pictures stay as they are.",
     );
     offerFast();
   };
@@ -844,7 +854,7 @@ function renderKeyForm(saved: SavedAi | null = null): void {
     utility.waiting();
     const typed = keyField.value.trim();
     if (typed) listModels(typed);
-    else if (keptHere()) listModels("");
+    else if (keptHere() || homeServer()) listModels("");
     else localizeShellText(listing, "Enter the key to see the models it can use.");
   };
   providerField.addEventListener("change", () => {
@@ -856,7 +866,10 @@ function renderKeyForm(saved: SavedAi | null = null): void {
     showProvider();
     freshList();
   });
-  addressField.addEventListener("change", freshList);
+  addressField.addEventListener("change", () => {
+    showProvider();
+    freshList();
+  });
   model.onChange(offerFast);
   utility.onChange(offerFast);
   keyField.addEventListener("change", () => {
@@ -874,7 +887,7 @@ function renderKeyForm(saved: SavedAi | null = null): void {
     if (typed) listModels(typed);
   });
   showProvider();
-  if (keptHere()) listModels("");
+  if (keptHere() || homeServer()) listModels("");
   else localizeShellText(listing, "Enter the key to see the models it can use.");
 
   const error = el("p", "error");
@@ -911,7 +924,8 @@ function renderKeyForm(saved: SavedAi | null = null): void {
       utilityFast: openAi && utilitySpeed.fast(),
       narrate: openAi && narrateBox.checked,
     };
-    void finishAi(setup).catch(() => undefined).then(() => {
+    // A refusal is said here, with everything typed still in its field.
+    void finishAi(setup, undefined, (message) => localizeShellText(error, message)).catch(() => undefined).then(() => {
       submit.disabled = false;
     });
   });
@@ -929,10 +943,10 @@ function renderKeyForm(saved: SavedAi | null = null): void {
 
 // Saves the choice, then opens the world, or goes on to `next` (the agent
 // door's offer to paint too) when there is one.
-async function finishAi(setup: AiSetup, next?: () => void): Promise<void> {
+async function finishAi(setup: AiSetup, next?: () => void, refused: (message: string) => void = renderError): Promise<void> {
   const result = await window.odm.localConfigureAi(setup);
   if (!result.ok) {
-    renderError(result.error);
+    refused(result.error);
     return;
   }
   currentSummary = null;

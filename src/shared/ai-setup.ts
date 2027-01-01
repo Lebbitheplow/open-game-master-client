@@ -58,7 +58,9 @@ const VERSIONED = /\/v\d+(?:(?:alpha|beta)\d*)?(?:\/|$)/;
 export function normalizeBaseUrl(input: string): string {
   let text = input.trim();
   if (!text) return "";
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
+  // A server at home speaks http unless told otherwise; a hosted one is reached
+  // over https, since the key goes with every request.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `${isHomeServer(`http://${text}`) ? "http" : "https"}://${text}`;
   text = text.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "").replace(/\/models$/i, "").replace(/\/+$/, "");
   return VERSIONED.test(text) ? text : `${text}/v1`;
 }
@@ -71,22 +73,32 @@ function hostnameOf(url: unknown): string {
   }
 }
 
-// A server on this computer or the home network: the local door's, never a
-// provider's key.
-function isLocalHost(url: unknown): boolean {
-  const host = hostnameOf(url);
+// A model server on this computer or the home network, by the server's own
+// rule (its src/lib/backend-host.ts isPrivateBackendHost). One the player
+// runs (Strata, vLLM, LM Studio, a llama-server on the desktop upstairs)
+// speaks the same API a provider does, so the key door takes its address too,
+// and most of them have no key to ask for.
+export function isHomeServer(url: string): boolean {
+  let host = "";
+  try {
+    host = new URL(url.trim()).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
   return (
-    !host ||
-    host === "localhost" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.endsWith(".local") ||
-    host.endsWith(".lan") ||
-    host === "host.docker.internal" ||
-    /^(127|10)\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    /^(localhost|::1?|0\.0\.0\.0)$/.test(host) ||
+    /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    /^((fc|fd)[0-9a-f]{2}|fe80):/.test(host) ||
+    !/[.:]/.test(host) ||
+    /\.(local|lan|internal|home\.arpa|localhost)$/.test(host)
   );
+}
+
+// Where the app's own installed storyteller answers (the local door's,
+// src/main/local-ai/wiring.ts), which the key form never shows as the
+// player's server.
+function isInstalledStoryteller(url: string): boolean {
+  return /^http:\/\/(127\.0\.0\.1|localhost):8001(\/|$)/i.test(url.trim());
 }
 
 // Which named provider a saved address belongs to: its API host without the
@@ -283,12 +295,12 @@ export function savedAiFrom(body: unknown): SavedAi {
   }
   // What the device already holds, read from the masked admin settings (the
   // key itself never leaves the server, only whether one is set): a key for
-  // a hosted provider. A server on this computer or network is the local
-  // door's, not a key's.
-  if (!text || text.provider !== "custom" || typeof text.customBaseUrl !== "string" || isLocalHost(text.customBaseUrl)) return NO_SAVED_AI;
-  if (text.hasCustomApiKey !== true) return NO_SAVED_AI;
+  // a hosted provider, or a model server of the player's own, which may have
+  // none. The storyteller the app installed is the local door's.
+  if (!text || text.provider !== "custom" || typeof text.customBaseUrl !== "string" || !text.customBaseUrl.trim() || isInstalledStoryteller(text.customBaseUrl)) return NO_SAVED_AI;
+  if (text.hasCustomApiKey !== true && !isHomeServer(text.customBaseUrl)) return NO_SAVED_AI;
   return {
-    keySaved: true,
+    keySaved: text.hasCustomApiKey === true,
     baseUrl: text.customBaseUrl,
     model: typeof text.customModel === "string" ? text.customModel : "",
     utilityModel: typeof text.utilityModel === "string" ? text.utilityModel : "",
@@ -316,15 +328,18 @@ export function keyBaseUrl(setup: Pick<AiSetup, "provider" | "baseUrl">): string
 
 export function keyPatch(setup: AiSetup, saved: SavedAi): { patch: object } | { error: string } {
   const baseUrl = keyBaseUrl(setup);
-  if (!baseUrl || isLocalHost(baseUrl)) return { error: "Enter your provider's address, as its documentation gives it." };
+  if (!baseUrl) return { error: "Enter your provider's address, as its documentation gives it." };
   const apiKey = setup.apiKey.trim().slice(0, 400);
   const keptKey = saved.keySaved && sameKeyHost(saved.baseUrl, baseUrl);
-  if (!apiKey && !keptKey) return { error: "Enter the API key." };
+  const home = isHomeServer(baseUrl);
+  if (!apiKey && !keptKey && !home) return { error: "Enter the API key." };
   const model = setup.model.trim().slice(0, 200);
   if (!model) return { error: "Choose the Game Master model from the ones your key lists." };
   const utilityModel = setup.utilityModel.trim().slice(0, 200) || model;
   const openAi = isOpenAi(baseUrl);
-  const key = <K extends string>(field: K) => (apiKey ? { [field]: apiKey } : {});
+  // Blank at a home server the saved key is not for clears it: a provider's
+  // key must not go along to a server that asked for none.
+  const key = <K extends string>(field: K) => (apiKey ? { [field]: apiKey } : keptKey ? {} : { [field]: "" });
   return {
     patch: {
       text: {

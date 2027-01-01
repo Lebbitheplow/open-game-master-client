@@ -164,7 +164,8 @@ export type HarnessStatusResult =
 // server; keySaved only says one is there.
 export interface SavedAi {
   keySaved: boolean;
-  // The provider address the saved key belongs to.
+  // The provider address the saved key belongs to, or the player's own model
+  // server, which may have no key (keySaved false).
   baseUrl?: string;
   model: string;
   utilityModel: string;

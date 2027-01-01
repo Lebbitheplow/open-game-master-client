@@ -1157,6 +1157,14 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     }
   });
 
+  // What Story AI refuses, said on its screen and kept in the world's log: the
+  // refusal can come before the world's server is asked, and the log used to
+  // hold nothing about it.
+  const refusedAi = (what: string, err: unknown): { ok: false; error: string } => {
+    const answer = fail(err);
+    local.note(`Story AI ${what}: ${answer.error}`);
+    return answer;
+  };
   shellIpc.handle("local:configure-ai", async (_event, setup: AiSetup) => {
     try {
       const token = store.token(LOCAL_SERVER_ID);
@@ -1172,7 +1180,7 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
         // The program must be one the device's own server can start; its
         // status list is the only authority on that.
         const built = harnessPatch(setup);
-        if ("error" in built) return fail(new Error(built.error));
+        if ("error" in built) return refusedAi("was not saved", new Error(built.error));
         await patchAdminSettings(local.origin, token, built.patch);
         return { ok: true };
       }
@@ -1196,10 +1204,10 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
           post: (pathname, body) => postAdmin(origin, token, pathname, body),
         },
       );
-      if ("error" in saved) return fail(new Error(saved.error));
+      if ("error" in saved) return refusedAi("was not saved", new Error(saved.error));
       return { ok: true, ...(saved.notice ? { notice: saved.notice } : {}) };
     } catch (err) {
-      return fail(err);
+      return refusedAi("was not saved", err);
     }
   });
 
@@ -1210,9 +1218,11 @@ export function registerIpc(ctx: ShellContext): ShellIpc {
     try {
       const token = store.token(LOCAL_SERVER_ID);
       if (!token || !local.origin) return fail(new Error("Set up the local account first."));
-      return storyModelsFrom(await postAdmin(local.origin, token, STORY_MODELS_PATH, storyModelsRequest(str(apiKey, 400), str(baseUrl, 500) || undefined)));
+      const listed = storyModelsFrom(await postAdmin(local.origin, token, STORY_MODELS_PATH, storyModelsRequest(str(apiKey, 400), str(baseUrl, 500) || undefined)));
+      if (!listed.ok) local.note(`Story AI could not list the models: ${listed.error}`);
+      return listed;
     } catch (err) {
-      return fail(err);
+      return refusedAi("could not list the models", err);
     }
   });
 
