@@ -331,7 +331,9 @@ async function startLocalAiFlow(): Promise<void> {
 function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void {
   state.screenName = "local-ai-tiers";
   const memory = () => hardware.unifiedMemory
-    ? formatShellText("{ram} GB unified memory", { ram: hardware.ramGb })
+    ? hardware.sharedGb === undefined
+      ? formatShellText("{ram} GB unified memory", { ram: hardware.ramGb })
+      : formatShellText("{ram} GB of memory, of which the graphics can use {shared} GB", { ram: hardware.ramGb, shared: hardware.sharedGb })
     : formatShellText("{vram} GB graphics memory, {ram} GB RAM", { vram: hardware.vramGb, ram: hardware.ramGb });
   const choices = el("div", "choices");
   for (const tier of tiers) {
@@ -367,15 +369,19 @@ function renderLocalAiTiers(hardware: HardwareInfo, tiers: LocalAiTier[]): void 
   const needsLine = el("div", "actions");
   needsLine.style.marginTop = "1rem";
   needsLine.append(needs);
+  // Said before the download: a storyteller that fits a laptop's own graphics
+  // still plays slowly there.
+  const offered = tiers.some((tier) => tier.fits);
+  const slow = () => offered && hardware.sharedGb !== undefined ? ` ${shellText("Graphics built into the processor are slower than a card: a turn can take several minutes, the first one longest.")}` : "";
   show(
     "mid",
     backLink("Story AI", () => renderLocalAi()),
     intro(
       "Pick your storyteller",
-      () => formatShellText(tiers.some((tier) => tier.fits)
+      () => formatShellText(offered
         ? "{gpu}: {memory}. Greyed-out choices need more memory."
-        : "{gpu}: {memory}. A local storyteller needs at least {min} GB of graphics memory (24 GB of memory on a Mac), so this machine is below it. An API key, an agent you already pay for or a person at the table tells the story here instead.",
-      { gpu: hardware.gpuName || shellText("This machine"), memory: memory(), min: LOCAL_AI_MINIMUM_GB }),
+        : "{gpu}: {memory}. A local storyteller needs at least {min} GB of graphics memory (24 GB of memory on a Mac, 32 GB on a PC with built-in graphics), so this machine is below it. An API key, an agent you already pay for or a person at the table tells the story here instead.",
+      { gpu: hardware.gpuName || shellText("This machine"), memory: memory(), min: LOCAL_AI_MINIMUM_GB }) + slow(),
     ),
     gpuPicker(hardware),
     choices,

@@ -119,8 +119,8 @@ export function sameKeyHost(a: unknown, b: unknown): boolean {
 }
 
 // The least graphics memory the desktop's local storyteller is offered on: a
-// 16 GB card, or a unified pool whose GPU share reaches it (a 24 GB Mac).
-// Below it no model plays the full rules well enough, so the app offers none
+// 16 GB card, or a shared pool whose GPU share reaches it (a 24 GB Mac,
+// a 32 GB PC with built-in graphics). Below it no model plays the full rules well enough, so the app offers none
 // rather than one that fumbles the table. The server's docs state the same
 // minimum (docs/text-backends.md).
 export const LOCAL_AI_MINIMUM_GB = 16;
@@ -148,7 +148,8 @@ export function localAiFit(hardware: HardwareInfo, tiers: LocalAiTier[], format 
     return { tag: "fits this computer", desc: format("Free and private: this computer runs {model}, a {size} GB download the app sets up for you.", { model: tierModel(pick), size: pick.sizeGb }) };
   }
   const gpu = hardware.gpuName || format("this computer", {});
-  const memory = hardware.unifiedMemory ? format("{size} GB of unified memory", { size: hardware.ramGb }) : format("{size} GB of graphics memory", { size: hardware.vramGb });
+  // Built-in graphics that may use only part of the memory are told that part.
+  const memory = hardware.unifiedMemory && hardware.sharedGb === undefined ? format("{size} GB of unified memory", { size: hardware.ramGb }) : format("{size} GB of graphics memory", { size: hardware.sharedGb ?? hardware.vramGb });
   return {
     tag: "",
     desc: format("Needs at least {min} GB of graphics memory, and {gpu} has {memory}. An API key, an agent or a person tells the story here instead.", { min: LOCAL_AI_MINIMUM_GB, gpu, memory }),

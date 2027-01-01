@@ -202,7 +202,8 @@ export const UTILITY_ENTRY: CatalogEntry = {
 // The memory the model can sit in on the GPU: the card, or the share of a
 // unified pool the system leaves it.
 export function graphicsMemoryGb(hardware: HardwareInfo): number {
-  return hardware.unifiedMemory ? hardware.ramGb * 0.8 : hardware.vramGb;
+  if (!hardware.unifiedMemory) return hardware.vramGb;
+  return hardware.sharedGb ?? hardware.ramGb * 0.8;
 }
 
 export function meetsMinimum(hardware: HardwareInfo): boolean {
@@ -229,7 +230,7 @@ export function needsSystemMemory(entry: CatalogEntry, hardware: HardwareInfo): 
 // This sizes what can be picked, never what is recommended.
 export function memoryBudgetGb(hardware: HardwareInfo): number {
   if (hardware.unifiedMemory) {
-    return hardware.ramGb * 0.8;
+    return graphicsMemoryGb(hardware);
   }
   if (hardware.vramGb >= 4) {
     return hardware.vramGb + hardware.ramGb * 0.5;
@@ -292,10 +293,10 @@ export function presetFor(
   device = "",
   slotsDir = "",
 ): string {
-  // Experts to RAM when the file cannot live in VRAM. Never on unified
-  // memory, where the distinction does not exist.
-  const offload =
-    entry.moe && !hardware.unifiedMemory && (entry.loadedGb ?? entry.sizeGb) > Math.max(hardware.vramGb - 2, 0);
+  // Experts to RAM when the file cannot live in the graphics' memory. On a
+  // machine with one pool that is the share its graphics may use: a model
+  // installed when the whole pool was counted can be past it.
+  const offload = entry.moe && (entry.loadedGb ?? entry.sizeGb) > Math.max(graphicsMemoryGb(hardware) - 2, 0);
   const lines = [
     "version = 1",
     "",

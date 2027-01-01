@@ -11,7 +11,7 @@ import test from "node:test";
 
 const require = createRequire(import.meta.url);
 const { enginePlan, vulkanPlan, parseDevices, pickDevice, engineCurrent, cudaAtLeast, findServer, readEngine, swapInEngine, releaseFrom, fetchLatestRelease, cudaBuilds, buildNumber } = require("../dist/main/local-ai/engine.js");
-const { windowsGpus, mergeNvidia, parseNvidiaSmi, hardwareFor, cudaFromDriver, isUnified } = require("../dist/main/local-ai/hardware.js");
+const { windowsGpus, mergeNvidia, parseNvidiaSmi, hardwareFor, cudaFromDriver, isUnified, looksIntegrated, onProcessorBus } = require("../dist/main/local-ai/hardware.js");
 const { presetFor, utilityPresetSection, catalogEntry, sizeTiers } = require("../dist/main/local-ai/catalog.js");
 
 // A build as llama.cpp publishes it (asset names as of b13638), each with
@@ -232,7 +232,70 @@ test("an AMD APU beside an NVIDIA card no longer makes the machine 'unified'", (
   assert.equal(onApu.unifiedMemory, true);
   assert.equal(onApu.vramGb, 64);
   // A 24 GB card in a 32 GB machine is a card, not unified memory.
-  assert.equal(isUnified(rtx({ vramGb: 24 }), 32, 0), false);
+  assert.equal(isUnified(rtx({ vramGb: 24 }), 32), false);
+});
+
+// Server issue 1799: a 32 GB Intel laptop read as 0 GB of graphics memory,
+// and so did an AMD one on Windows, where nothing named the shared pool.
+const windowsPc = (ramGb, Name, Bytes) =>
+  hardwareFor({ platform: "win32", arch: "x64", ramGb }, windowsGpus({ cim: [{ Name, AdapterRAM: Math.min(Bytes, 4293918720) }], reg: [{ Name, Bytes }] }), "");
+const linuxPc = (ramGb, vendor, vramGb, borrows) =>
+  hardwareFor({ platform: "linux", arch: "x64", ramGb }, [{ id: "i", name: vendor, vendor, vramGb, integrated: true }], "", new Map(borrows ? [["i", borrows]] : []));
+const recommended = (hardware) => sizeTiers(hardware, "").find((tier) => tier.recommended)?.id;
+const MIB = 1024 ** 2;
+
+test("built-in graphics count the share of memory they may use", () => {
+  for (const pc of [
+    windowsPc(32, "Intel(R) Iris(R) Xe Graphics", 128 * MIB),
+    windowsPc(32, "Intel(R) Arc(TM) 140V GPU (16GB)", 128 * MIB),
+    windowsPc(32, "AMD Radeon 780M Graphics", 512 * MIB),
+    linuxPc(31, "intel", 0),
+    // amdgpu's own figure, half of RAM unless the owner raised it: 80% was
+    // assumed, and a model of 22 GB recommended.
+    linuxPc(31, "amd", 0.5, 15.4),
+  ]) {
+    assert.equal(pc.unifiedMemory, true, pc.gpuName);
+    assert.ok(pc.sharedGb === 16 || pc.sharedGb === 17, `${pc.gpuName}: ${pc.sharedGb}`);
+    assert.equal(recommended(pc), "qwen4-16gb", pc.gpuName);
+  }
+  // A Ryzen AI Max whose owner gave the graphics nearly everything, and the
+  // same machine on Windows with either carve-out.
+  assert.equal(linuxPc(125, "amd", 0.5, 120).sharedGb, 101);
+  assert.equal(recommended(windowsPc(128, "AMD Radeon(TM) 8060S Graphics", 512 * MIB)), "qwen-q8");
+  const carved = windowsPc(32, "AMD Radeon(TM) 8060S Graphics", 96 * 1024 * MIB);
+  assert.deepEqual([carved.unifiedMemory, carved.vramGb, carved.sharedGb], [false, 96, undefined]);
+  // Half of 16 GB is under the minimum.
+  assert.equal(sizeTiers(windowsPc(16, "Intel(R) UHD Graphics", 128 * MIB), "").some((tier) => tier.fits), false);
+  // A Mac keeps its 80%.
+  const mac = hardwareFor({ platform: "darwin", arch: "arm64", ramGb: 24 }, [{ id: "apple", name: "Apple Silicon", vendor: "apple", vramGb: 24, integrated: true }], "");
+  assert.equal(mac.sharedGb, undefined);
+  assert.equal(recommended(mac), "qwen4-16gb");
+});
+
+test("a card is never taken for built-in graphics that share the memory", () => {
+  for (const [name, vendor, integrated] of [
+    ["Intel(R) Arc(TM) Graphics", "intel", true],
+    ["Intel(R) Arc(TM) 140V GPU (16GB)", "intel", true],
+    ["Intel(R) Arc(TM) B390 GPU", "intel", true],
+    ["Intel(R) Arc(TM) B580 Graphics", "intel", false],
+    ["Intel(R) Arc(TM) A370M Graphics", "intel", false],
+    ["Intel(R) Arc(TM) Pro B60 Graphics", "intel", false],
+    ["AMD Radeon(TM) Graphics", "amd", true],
+    ["AMD Radeon HD 6450", "amd", false],
+    ["AMD Radeon R7 240", "amd", false],
+  ]) assert.equal(looksIntegrated(name, vendor, 512 * MIB), integrated, name);
+  assert.equal(onProcessorBus("0000:00:02.0"), true, "Intel's own graphics");
+  assert.equal(onProcessorBus("0000:03:00.0"), false, "an Arc card");
+  // Beside a real card the built-in graphics are still passed over.
+  assert.equal(hardwareFor({ platform: "win32", arch: "x64", ramGb: 64 }, mergeNvidia(windowsGpus(windowsLaptop), [rtx()]), "").gpuId, "GPU-1");
+});
+
+test("a model past the graphics' share keeps its experts in system memory", () => {
+  const laptop = linuxPc(31, "amd", 0.5, 15.4);
+  assert.match(presetFor(catalogEntry("qwen-q3"), "/m.gguf", laptop), /^cpu-moe = true$/m);
+  const fits = presetFor(catalogEntry("qwen4-16gb"), "/m.gguf", laptop);
+  assert.doesNotMatch(fits, /^cpu-moe/m);
+  assert.match(fits, /^cache-ram = 0$/m);
 });
 
 test("16 GB is recommended Qwen4, with gpt-oss-20b still on offer; 24 GB keeps Qwen3.6", () => {
