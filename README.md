@@ -183,8 +183,10 @@ walks each door:
   paste its key; the AI Game Master runs on it, billed to the key. An OpenAI key
   also paints the scene images and can read the story aloud.
 - **A model on this computer** (desktop only, and only with at least 16 GB of graphics
-  memory: a 16 GB card, or 24 GB of memory on a Mac). The app scans your GPU and
-  recommends the best storyteller that fits the card whole: Qwen4-35B-A3B at
+  memory: a 16 GB card, 24 GB of memory on a Mac, or 32 GB on a PC with
+  built-in AMD or Intel graphics, which can use about half of it and take longer
+  over every turn). The app scans your GPU and recommends the best storyteller
+  that fits the card whole: Qwen4-35B-A3B at
   2-bit on a 16 GB card (a 23 GB download, of which 12 GB loads on the card and
   the rest, its n-gram table, is read from disk; the prompts it has read take about
   3 GB more on disk), with gpt-oss-20b (12 GB) beside
