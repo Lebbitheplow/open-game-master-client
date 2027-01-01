@@ -265,6 +265,9 @@ export interface HardwareInfo {
   // RTX 5090), which picks the CUDA build of torch. Absent when unknown.
   gpuCompute?: number;
   unifiedMemory: boolean;
+  // How much memory the graphics of such a machine may use, its own carve-out
+  // included. Absent on a Mac, where macOS decides (the catalog takes 80%).
+  sharedGb?: number;
   // Every adapter found, and the id of the one the fields above describe.
   // Absent from hosts that do not scan (the phone).
   gpus?: GpuInfo[];

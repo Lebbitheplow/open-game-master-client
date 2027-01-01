@@ -141,6 +141,11 @@ function pciLocation(slot: string): string {
   return `${domain}:${(bus << 8) | (device << 3) | fn}`;
 }
 
+// Whether a PCI slot is on the root bus, where a processor's own graphics are.
+export function onProcessorBus(slot: string): boolean {
+  return /^[0-9a-f]+:00:/i.test(slot);
+}
+
 // A readable name from lspci where it is installed ("Navi 31 [Radeon RX
 // 7900 XT/7900 XTX]"), else "" and the vendor stands in.
 async function lspciName(slot: string): Promise<string> {
@@ -154,7 +159,7 @@ async function lspciName(slot: string): Promise<string> {
   }
 }
 
-// Shared GPU memory per adapter id, for the unified-memory check.
+// What an adapter may borrow of system RAM, by id, where the driver says.
 type Shared = Map<string, number>;
 
 async function linuxGpus(shared: Shared): Promise<GpuInfo[]> {
@@ -191,11 +196,12 @@ async function linuxGpus(shared: Shared): Promise<GpuInfo[]> {
           ? local === 0
           : fs.existsSync(path.join(device, "uma")) || (vram < 2 && gtt > vram * 4);
     } else {
-      // i915 and xe expose no memory figures; only Arc cards are discrete.
-      integrated = vendor === "intel";
+      // i915 and xe expose no memory figures. Intel's own graphics sit on the
+      // processor's bus and an Arc card behind a bridge; the name cannot tell
+      // them apart, as Core Ultra graphics are called Arc too.
+      integrated = vendor === "intel" && onProcessorBus(slot);
     }
     const name = await lspciName(slot);
-    if (vendor === "intel" && /\bArc\b|DG2|Battlemage/i.test(name)) integrated = false;
     const fallbackName = vendor === "amd" ? "AMD Radeon graphics" : vendor === "intel" ? "Intel graphics" : "NVIDIA graphics card";
     const id = `pci:${slot}`;
     if (gtt > 0) shared.set(id, gtt);
@@ -259,14 +265,16 @@ export function vendorOf(name: string): GpuInfo["vendor"] {
 }
 
 // Integrated by name where Windows gives nothing better: Intel's own
-// graphics except Arc cards (A380, A770, B580; "Arc Graphics" is the
-// Meteor Lake iGPU), and AMD's APU graphics ("Radeon(TM) Graphics",
-// "Radeon 780M", "Radeon 8060S", Vega iGPUs).
+// graphics except Arc cards (A380, A770, B580, Pro B60; "Arc Graphics",
+// "Arc 140V" and "Arc B390" are Core Ultra's own), and AMD's APU graphics
+// ("Radeon(TM) Graphics", "Radeon 780M", "Radeon 8060S", Vega iGPUs). An AMD
+// adapter with under 1 GB is taken for one too, unless it has the name of an
+// old small card (HD 6450, R7 240).
 export function looksIntegrated(name: string, vendor: GpuInfo["vendor"], bytes: number): boolean {
   if (vendor === "nvidia") return false;
-  if (vendor === "intel") return !/\bArc\b.*\b[AB]\d{3}/i.test(name);
+  if (vendor === "intel") return !/\bArc\b.*\b(A|B(?!3[79]0\b))\d{2}/i.test(name);
   if (vendor === "amd") {
-    return /Radeon(\(TM\))?\s+Graphics|Radeon(\(TM\))?\s+\d{3,4}[MS]\b|Vega\s+\d+\s+Graphics|Radeon(\(TM\))?\s+Vega/i.test(name) || (bytes > 0 && bytes < 1024 ** 3);
+    return /Radeon(\(TM\))?\s+Graphics|Radeon(\(TM\))?\s+\d{3,4}[MS]\b|Vega\s+\d+\s+Graphics|Radeon(\(TM\))?\s+Vega/i.test(name) || (bytes > 0 && bytes < 1024 ** 3 && !/\b(HD|R[579X]|Pro|WX|FirePro)\b/i.test(name));
   }
   return bytes > 0 && bytes < 1024 ** 3;
 }
@@ -322,20 +330,29 @@ export function mergeNvidia(windows: GpuInfo[], nvidia: GpuInfo[]): GpuInfo[] {
 
 // ---------- choosing ----------
 
-// Whether an adapter's model would live in system RAM: Apple Silicon, a big
-// carve-out that IS most of RAM, or an AMD APU whose GTT pool
-// (GPU-addressable system RAM) dwarfs its carve-out.
-export function isUnified(gpu: GpuInfo, ramGb: number, sharedGb: number): boolean {
+// Whether an adapter's model would live in system RAM: Apple Silicon, and
+// graphics built into an AMD or Intel processor, whatever small share of RAM
+// the firmware sets aside for them. A carve-out bigger than the RAM left
+// beside it (96 GB of a 128 GB Ryzen AI Max) is memory of its own, like a
+// card's, and so is a card's in a machine with little RAM.
+export function isUnified(gpu: GpuInfo, ramGb: number): boolean {
   if (gpu.vendor === "apple") return true;
-  // Only for integrated GPUs: a 24 GB card in a 32 GB machine is still a
-  // card, with its own memory and the RAM beside it.
-  if (gpu.integrated && gpu.vramGb > 0 && gpu.vramGb >= ramGb * 0.6 && gpu.vramGb <= ramGb * 1.05) return true;
-  return gpu.integrated && gpu.vendor === "amd" && sharedGb >= ramGb * 0.4 && gpu.vramGb < ramGb * 0.3;
+  return gpu.integrated && (gpu.vendor === "amd" || gpu.vendor === "intel") && gpu.vramGb <= ramGb * 1.05;
+}
+
+// The memory built-in graphics may use: their carve-out and what they can
+// borrow. amdgpu says how much that is (its GTT pool, which an owner can
+// raise); Windows lends any adapter half of RAM, and that half stands in
+// where Intel's Linux drivers give no figure. Never more than 80% of RAM,
+// which leaves room for the system and the game. It used to be 80% for every
+// AMD machine, so a 32 GB one was given a model its graphics could not hold.
+export function sharedPoolGb(gpu: GpuInfo, ramGb: number, borrowsGb = 0): number {
+  return Math.round(gpu.vramGb + Math.min(borrowsGb || ramGb * 0.5, ramGb * 0.8));
 }
 
 // The memory the model could sit in on this adapter, for ranking.
-function usableGb(gpu: GpuInfo, ramGb: number, unified: boolean): number {
-  return unified ? ramGb * 0.8 : gpu.vramGb;
+function usableGb(gpu: GpuInfo, ramGb: number, borrowsGb = 0): number {
+  return isUnified(gpu, ramGb) ? sharedPoolGb(gpu, ramGb, borrowsGb) : gpu.vramGb;
 }
 
 // The adapter the local AI runs on: the player's pick when it is still
@@ -349,8 +366,8 @@ export function chooseGpu(gpus: GpuInfo[], preferredId: string, ramGb: number, s
     const realA = !a.integrated && a.vramGb >= 4 ? 1 : 0;
     const realB = !b.integrated && b.vramGb >= 4 ? 1 : 0;
     if (realA !== realB) return realB - realA;
-    const memA = usableGb(a, ramGb, isUnified(a, ramGb, shared.get(a.id) ?? 0));
-    const memB = usableGb(b, ramGb, isUnified(b, ramGb, shared.get(b.id) ?? 0));
+    const memA = usableGb(a, ramGb, shared.get(a.id));
+    const memB = usableGb(b, ramGb, shared.get(b.id));
     if (memA !== memB) return memB - memA;
     return (b.vendor === "nvidia" ? 1 : 0) - (a.vendor === "nvidia" ? 1 : 0);
   });
@@ -364,7 +381,7 @@ export function hardwareFor(
   shared: Shared = new Map(),
 ): HardwareInfo {
   const gpu = chooseGpu(gpus, preferredId, base.ramGb, shared);
-  const unified = gpu ? isUnified(gpu, base.ramGb, shared.get(gpu.id) ?? 0) : false;
+  const unified = gpu ? isUnified(gpu, base.ramGb) : false;
   const vendor: HardwareInfo["gpuVendor"] = gpu?.vendor === "intel" ? "" : (gpu?.vendor ?? "");
   return {
     ...base,
@@ -373,6 +390,7 @@ export function hardwareFor(
     gpuVendor: vendor,
     ...(gpu?.computeCap ? { gpuCompute: gpu.computeCap } : {}),
     unifiedMemory: unified,
+    ...(gpu && unified && gpu.vendor !== "apple" ? { sharedGb: sharedPoolGb(gpu, base.ramGb, shared.get(gpu.id)) } : {}),
     gpus,
     gpuId: gpu?.id ?? "",
   };

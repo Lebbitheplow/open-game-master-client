@@ -463,4 +463,6 @@ test("the local door says what this computer runs: the installer's pick, an inst
   assert.equal(small.tag, "");
   assert.match(small.desc, /at least 16 GB of graphics memory, and GTX 1660 has 6 GB of graphics memory/);
   assert.match(localAiFit({ gpuName: "", vramGb: 0, ramGb: 16, unifiedMemory: true }, []).desc, /this computer has 16 GB of unified memory/);
+  // Built-in graphics are told the part of the memory they can use, not all of it.
+  assert.match(localAiFit({ gpuName: "Intel(R) UHD Graphics", vramGb: 16, ramGb: 16, sharedGb: 8, unifiedMemory: true }, []).desc, /Intel\(R\) UHD Graphics has 8 GB of graphics memory/);
 });
