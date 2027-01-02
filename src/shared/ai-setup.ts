@@ -58,9 +58,13 @@ const VERSIONED = /\/v\d+(?:(?:alpha|beta)\d*)?(?:\/|$)/;
 export function normalizeBaseUrl(input: string): string {
   let text = input.trim();
   if (!text) return "";
-  // A server at home speaks http unless told otherwise; a hosted one is reached
-  // over https, since the key goes with every request.
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `${isHomeServer(`http://${text}`) ? "http" : "https"}://${text}`;
+  // A server at home, or on a port of its own, speaks http unless told
+  // otherwise; a hosted one is reached over https, since the key goes with
+  // every request, and so is a tailnet name typed alone.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    const plain = `http://${text}`;
+    text = /^[^/]*:\d+/.test(text) || (isHomeServer(plain) && !/^[^/]*\.ts\.net(\/|$)/i.test(text)) ? plain : `https://${text}`;
+  }
   text = text.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "").replace(/\/models$/i, "").replace(/\/+$/, "");
   return VERSIONED.test(text) ? text : `${text}/v1`;
 }
@@ -77,7 +81,9 @@ function hostnameOf(url: unknown): string {
 // rule (its src/lib/backend-host.ts isPrivateBackendHost). One the player
 // runs (Strata, vLLM, LM Studio, a llama-server on the desktop upstairs)
 // speaks the same API a provider does, so the key door takes its address too,
-// and most of them have no key to ask for.
+// and most of them have no key to ask for. A machine reached over the player's
+// own Tailscale network counts too (100.64.0.0/10 and .ts.net names): that is
+// how a phone away from home reaches the same server.
 export function isHomeServer(url: string): boolean {
   let host = "";
   try {
@@ -88,9 +94,10 @@ export function isHomeServer(url: string): boolean {
   return (
     /^(localhost|::1?|0\.0\.0\.0)$/.test(host) ||
     /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.[\d.]+$/.test(host) ||
     /^((fc|fd)[0-9a-f]{2}|fe80):/.test(host) ||
     !/[.:]/.test(host) ||
-    /\.(local|lan|internal|home\.arpa|localhost)$/.test(host)
+    /\.(local|lan|internal|home\.arpa|localhost|ts\.net)$/.test(host)
   );
 }
 
@@ -329,6 +336,8 @@ export function keyBaseUrl(setup: Pick<AiSetup, "provider" | "baseUrl">): string
 export function keyPatch(setup: AiSetup, saved: SavedAi): { patch: object } | { error: string } {
   const baseUrl = keyBaseUrl(setup);
   if (!baseUrl) return { error: "Enter your provider's address, as its documentation gives it." };
+  // Said before the key is asked for: a mistyped port is no missing key.
+  if (!URL.canParse(baseUrl)) return { error: "That address is not a web address." };
   const apiKey = setup.apiKey.trim().slice(0, 400);
   const keptKey = saved.keySaved && sameKeyHost(saved.baseUrl, baseUrl);
   const home = isHomeServer(baseUrl);
