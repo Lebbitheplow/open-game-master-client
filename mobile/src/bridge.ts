@@ -766,7 +766,8 @@ async function openThroughPortal(server: StoredServer, pathname: string): Promis
   if (!portalEligible({ bundled: world.serverVersion, remote: remoteVersion }).ok) return false;
   let origin: string;
   try {
-    origin = await localWorld.start();
+    // For the host's pages, not the player's own world.
+    origin = await localWorld.start({ own: false });
   } catch {
     return false;
   }
