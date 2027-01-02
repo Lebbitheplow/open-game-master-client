@@ -135,6 +135,16 @@ jobs:
       - name: Install server dependencies
         working-directory: open-game-master
         run: npm ci
+      # The server's Next.js build alone takes 14 of the machine's 16 GB, and
+      # one that took more was ended by GitHub with no error of its own.
+      - name: Give the build more swap
+        run: |
+          sudo fallocate -l 6G /swap-build
+          sudo chmod 600 /swap-build
+          sudo mkswap /swap-build
+          sudo swapon /swap-build
+          free -h
+          df -h /
       - name: Bundle the server payload
         working-directory: client
         env:
