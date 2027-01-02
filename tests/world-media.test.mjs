@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { serverDir as findServerDir } from "../scripts/server-dir.mjs";
 import {
+  SOUND_PACK_MB,
   cleanKokoroUrl,
   KOKORO_BLACKWELL,
   KOKORO_CPU,
@@ -172,7 +177,7 @@ const EMPTY_LIBRARY = {
 test("the sound library counts every layer and says what is missing", () => {
   const empty = soundLibraryFrom(EMPTY_LIBRARY);
   assert.deepEqual(empty, { installed: 0, total: 77, status: "idle", progress: 0, error: "" });
-  assert.match(soundLibrarySummary(empty), /Not downloaded.*about 75 MB/);
+  assert.match(soundLibrarySummary(empty), /Not downloaded.*about 97 MB/);
   assert.equal(soundLibraryComplete(empty), false);
 
   const partial = soundLibraryFrom({ ...EMPTY_LIBRARY, counts: { ...EMPTY_LIBRARY.counts, bed: { installed: 30, total: 30 } } });
@@ -235,4 +240,14 @@ test("Kokoro's start command fits this computer's NVIDIA card", () => {
   assert.match(KOKORO_BLACKWELL, /kokoro-fastapi-gpu:latest-cu128$/);
   assert.match(KOKORO_GPU, /kokoro-fastapi-gpu:latest$/);
   assert.match(kokoroCommands(null)[2].label, /RTX 50/);
+});
+
+// The pack is the server's own folder of recordings in one stored zip, so the
+// folder's size is the download's. 102 recordings joined it and the app still
+// said 75 MB, over a phone's data plan.
+const sounds = path.join(findServerDir(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")), "public", "ambience");
+test("the sound library's download size is the size it has", { skip: !fs.existsSync(sounds) }, () => {
+  const bytes = fs.readdirSync(sounds).filter((name) => /\.(mp3|ogg|opus|m4a|wav)$/i.test(name)).reduce((sum, name) => sum + fs.statSync(path.join(sounds, name)).size, 0);
+  const megabytes = bytes / 1e6;
+  assert.ok(Math.abs(megabytes - SOUND_PACK_MB) <= megabytes * 0.08, `the library is ${megabytes.toFixed(0)} MB and the app says ${SOUND_PACK_MB}: change SOUND_PACK_MB in src/shared/world-media.ts`);
 });

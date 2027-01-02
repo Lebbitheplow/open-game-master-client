@@ -22,7 +22,7 @@ export const NARRATION_TEST_PATH = "/api/admin/tts-test";
 export const SOUND_LIBRARY_PATH = "/api/admin/ambience";
 
 // The release pack's size, as the world's own Sound library card says it.
-export const SOUND_PACK_MB = 75;
+export const SOUND_PACK_MB = 97;
 
 const PROVIDERS = new Set(["", "openai", "kokoro", "off"]);
 const STATES = new Set(["idle", "installing", "ready", "error"]);
