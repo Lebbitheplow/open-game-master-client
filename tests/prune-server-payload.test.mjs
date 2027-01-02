@@ -322,3 +322,65 @@ test("a chunk Turbopack wrote under several names keeps one copy; the rest hand 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a theme's art record stays in the repository; its pictures ship", () => {
+  const dir = stage([
+    "public/assets/themes/noir/art-provenance.json",
+    "public/assets/themes/noir/backdrop.webp",
+    "public/assets/tiles/manifest.json",
+    "server.js",
+  ]);
+  try {
+    const dropped = pruneServerPayload(dir);
+    assert.ok(dropped.includes("public/**/art-provenance.json (1)"), dropped.join(", "));
+    assert.ok(!fs.existsSync(path.join(dir, "public/assets/themes/noir/art-provenance.json")));
+    assert.ok(fs.existsSync(path.join(dir, "public/assets/themes/noir/backdrop.webp")));
+    assert.ok(fs.existsSync(path.join(dir, "public/assets/tiles/manifest.json")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Server 0.54.0 carried every language catalog four times over.
+test("a large JSON module that several chunks inline is carried once, and each still gets its own object", () => {
+  const dir = stage(["server.js"]);
+  const chunks = path.join(dir, ".next/server/chunks");
+  // Quotes, backslashes and a closing "')" inside the text, as the minifier
+  // writes them, and text outside ASCII.
+  const catalog = { quote: "it's \"here\" \\ there", trap: "x')y", cyrillic: "фт".repeat(10000), end: "ends in a backslash \\" };
+  const literal = `JSON.parse('${JSON.stringify(catalog).replace(/\\/g, "\\\\").replace(/'/g, "\\'")}')`;
+  const small = "JSON.parse('{\"a\":1}')";
+  const browser = `(globalThis.T=[]).push([1,(e)=>{e.v(${literal})}]);`;
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(chunks, rel)), { recursive: true });
+    fs.writeFileSync(path.join(chunks, rel), text);
+  };
+  write("route.js", `module.exports=[7,(e,t,a)=>{t.exports=${literal}},8,(e,t)=>{t.exports=${small}}];`);
+  write("ssr/[page]_x.js", `module.exports=[9,(a,b,c)=>{b.exports=${literal}},10,(a,b)=>{b.exports=${literal}},11,(a,b)=>{b.exports=${small}}];`);
+  write("once.js", `module.exports=[12,(a,b)=>{b.exports=${literal.replace("фт", "шт")}}];`);
+  write("browser.js", browser);
+  const load = (rel, id) => {
+    const list = createRequire(import.meta.url)(path.join(chunks, rel));
+    const module = { exports: {} };
+    list[list.indexOf(id) + 1]({}, module, {});
+    return module.exports;
+  };
+  try {
+    const dropped = pruneServerPayload(dir);
+    assert.ok(dropped.some((line) => line.startsWith(".next/server/chunks repeated JSON (3 copies of 1 texts")), dropped.join(", "));
+    assert.equal(fs.readdirSync(path.join(chunks, "shared-json")).length, 1);
+    assert.deepEqual(load("route.js", 7), catalog);
+    assert.deepEqual(load("ssr/[page]_x.js", 9), catalog);
+    assert.deepEqual(load("ssr/[page]_x.js", 10), catalog);
+    assert.notEqual(load("route.js", 7), load("ssr/[page]_x.js", 9), "a module that edits its copy edits nobody else's");
+    assert.deepEqual(load("route.js", 8), { a: 1 });
+    assert.match(load("once.js", 12).cyrillic, /^шт/);
+    assert.ok(fs.statSync(path.join(chunks, "ssr/[page]_x.js")).size < 400);
+    assert.equal(fs.readFileSync(path.join(chunks, "browser.js"), "utf8"), browser, "a browser chunk has no require to call");
+    // The Android bundler prunes the desktop's pruned payload again.
+    assert.ok(!pruneServerPayload(dir).some((line) => line.includes("repeated JSON")));
+    assert.deepEqual(load("route.js", 7), catalog);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

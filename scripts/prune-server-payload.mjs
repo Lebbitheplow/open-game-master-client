@@ -12,6 +12,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { shareChunkJson } from "./share-payload-json.mjs";
 
 // What the server needs at runtime, by top-level payload entry.
 export const KEEP = new Set([
@@ -69,8 +70,12 @@ export function pruneServerPayload(dir) {
   if (dead) dropped.push(`source maps, type declarations, TypeScript sources, readmes and test folders (${dead})`);
   const tracks = pruneAmbienceLibrary(dir);
   if (tracks) dropped.push(`public/ambience (${tracks} tracks; the admin panel installs the sound pack)`);
+  const records = pruneArtRecords(dir);
+  if (records) dropped.push(`public/**/art-provenance.json (${records})`);
   const folded = dedupeChunks(dir);
   if (folded.count) dropped.push(`.next/server/chunks duplicates (${folded.count} copies, ${(folded.bytes / 1048576).toFixed(1)} MB)`);
+  const json = shareChunkJson(dir);
+  if (json.texts) dropped.push(`.next/server/chunks repeated JSON (${json.calls} copies of ${json.texts} texts, ${(json.bytes / 1048576).toFixed(1)} MB)`);
   return dropped.sort();
 }
 
@@ -207,6 +212,20 @@ export function pruneBuildTraces(dir) {
   let count = 0;
   walk(path.join(dir, ".next", "server"), (full, entry) => {
     if (!entry.isFile() || !entry.name.endsWith(".nft.json")) return false;
+    fs.rmSync(full);
+    count += 1;
+    return true;
+  });
+  return count;
+}
+
+// The repository's record of how a theme's pictures were made, beside the
+// pictures; the renderer build leaves it out of the app's own art
+// (build-renderer.mjs localAssetManifest), so nothing else took it out.
+export function pruneArtRecords(dir) {
+  let count = 0;
+  walk(path.join(dir, "public"), (full, entry) => {
+    if (!entry.isFile() || entry.name !== "art-provenance.json") return false;
     fs.rmSync(full);
     count += 1;
     return true;
