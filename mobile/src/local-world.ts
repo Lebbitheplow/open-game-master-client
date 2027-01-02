@@ -61,6 +61,10 @@ export interface WorldStatus {
   setupCode?: string;
   // Whether the world answers on the Wi-Fi (WorldRuntime.setLanSharing).
   sharedOnLan?: boolean;
+  // Whether the player opened this world themselves (WorldRuntime.ownWorld);
+  // only then does leaving the app show the world's notification. Absent on
+  // an older native side.
+  ownWorld?: boolean;
 }
 
 // What the native side reports on its own (LocalWorldPlugin's worldEvent):
@@ -91,8 +95,13 @@ export interface WorldDiagnostics {
 
 export interface LocalWorldPlugin {
   status(): Promise<WorldStatus>;
-  start(): Promise<WorldStatus>;
+  // own: false when the app wakes the world for something other than the
+  // player opening it.
+  start(options: { own: boolean }): Promise<WorldStatus>;
   stop(): Promise<WorldStatus>;
+  // The signature the world's server wants beside the portal cookies
+  // (WorldRuntime.portalSignature). Absent on an older native side.
+  portalSignature?(options: { origin: string; token: string }): Promise<{ signature: string }>;
   log(): Promise<{ text: string }>;
   // Troubleshooting (WorldRuntime.repair, WorldRuntime.diagnostics): the
   // server files unpacked again with the player's folders kept, and the
@@ -242,13 +251,19 @@ export function createLocalWorld(deps: LocalWorldDeps) {
     deps.emit({ kind: "local-status", status: await status() });
   }
 
-  // Starts the server if needed and returns its local origin.
-  async function start(): Promise<string> {
+  // Starts the server if needed and returns its local origin. own: false
+  // for a world woken on the app's own account (a remote host's pages, what
+  // Settings shows), which the phone must not announce as the player's
+  // world running. A world already up becomes theirs once they open it.
+  async function start({ own = true }: { own?: boolean } = {}): Promise<string> {
     const current = await deps.plugin.status();
-    if (current.state === "running" && current.origin) return current.origin;
-    deps.emit({ kind: "local-status", status: { ...(await status()), state: "starting" } });
+    if (current.state === "running" && current.origin) {
+      if (!own || current.ownWorld !== false) return current.origin;
+    } else {
+      deps.emit({ kind: "local-status", status: { ...(await status()), state: "starting" } });
+    }
     try {
-      const started = await deps.plugin.start();
+      const started = await deps.plugin.start({ own });
       if (started.state !== "running" || !started.origin) {
         throw new Error(started.error || "The world did not start.");
       }
@@ -467,7 +482,7 @@ export function createLocalWorld(deps: LocalWorldDeps) {
 
   async function configureAi(setup: AiSetup): Promise<Result<{ notice?: string }>> {
     try {
-      const origin = await start();
+      const origin = await start({ own: false });
       const profile = await liveToken(origin);
       if (!profile) return fail(new Error("Set up your profile first."));
       const token = profile.token;
@@ -495,7 +510,7 @@ export function createLocalWorld(deps: LocalWorldDeps) {
   // is typed.
   async function aiModels(apiKey: string, baseUrl?: string): Promise<AiModelsResult> {
     try {
-      const origin = await start();
+      const origin = await start({ own: false });
       const profile = await liveToken(origin);
       if (!profile) return fail(new Error("Set up your profile first."));
       return storyModelsFrom(await deps.postAdmin(origin, profile.token, STORY_MODELS_PATH, storyModelsRequest(apiKey, baseUrl || undefined)));
@@ -508,7 +523,7 @@ export function createLocalWorld(deps: LocalWorldDeps) {
   // throws: a world that is not up yet simply has nothing saved to show.
   async function aiSaved(options?: { includeMessageKeys?: boolean }): Promise<SavedAi> {
     try {
-      const origin = await start();
+      const origin = await start({ own: false });
       const profile = await liveToken(origin);
       if (!profile) return NO_SAVED_AI;
       const settings = await deps.getAdminSettings(origin, profile.token);
@@ -522,8 +537,8 @@ export function createLocalWorld(deps: LocalWorldDeps) {
   // Narration and the sound library (src/shared/world-media.ts), from
   // Settings, as the desktop shell asks them: the world woken when it is
   // asleep and asked through the routes its own admin page uses.
-  async function worldAdmin(): Promise<WorldAdmin> {
-    const origin = await start();
+  async function worldAdmin(own = false): Promise<WorldAdmin> {
+    const origin = await start({ own });
     const profile = await liveToken(origin);
     if (!profile) throw new Error("Set up your profile first.");
     const token = profile.token;
@@ -565,7 +580,9 @@ export function createLocalWorld(deps: LocalWorldDeps) {
 
   async function sounds(install: boolean): Promise<Result<{ library: SoundLibraryStatus }>> {
     try {
-      return { ok: true, library: await soundLibrary(install, await worldAdmin()) };
+      // The world fetches the pack itself, for minutes: a player who asked
+      // for it and leaves the app keeps the world up, notification and all.
+      return { ok: true, library: await soundLibrary(install, await worldAdmin(install)) };
     } catch (err) {
       return fail(err);
     }

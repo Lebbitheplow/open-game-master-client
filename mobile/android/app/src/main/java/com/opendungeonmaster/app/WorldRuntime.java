@@ -10,13 +10,17 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -84,6 +88,13 @@ public final class WorldRuntime {
      * until the player shares it on the Wi-Fi (setLanSharing).
      */
     private volatile boolean sharedOnLan;
+    /**
+     * Whether the player opened this world themselves. The server also runs
+     * for a remote host's pages (portal mode) and for what Settings asks of
+     * it; neither is the player's world running, so WorldService says
+     * nothing of those. Cleared when the world stops.
+     */
+    private volatile boolean ownWorld;
     /** Set while setLanSharing restarts the world, whose stop must not read as the world going away. */
     private volatile boolean restarting;
     private volatile WorldEventListener listener;
@@ -206,10 +217,11 @@ public final class WorldRuntime {
     public synchronized boolean repair() throws IOException {
         String before = state;
         boolean again = "running".equals(before) || "error".equals(before);
+        boolean own = ownWorld;
         stop();
         store.upgrade(this::unpackInto);
         Log.i(TAG, "Rebuilt the server payload");
-        if (again) start();
+        if (again) start(own);
         return again;
     }
 
@@ -234,9 +246,10 @@ public final class WorldRuntime {
         // this stop is only the way to the new address, so it stays quiet.
         // A world that does not come back is reported like one that died.
         restarting = true;
+        boolean own = ownWorld;
         try {
             stop();
-            start();
+            start(own);
         } catch (IOException e) {
             emit("error", e.getMessage() != null ? e.getMessage() : "The world did not come back up.");
             throw e;
@@ -247,6 +260,11 @@ public final class WorldRuntime {
 
     public boolean sharedOnLan() {
         return sharedOnLan;
+    }
+
+    /** Whether the player opened this world themselves, rather than the app waking it for something else. */
+    public boolean ownWorld() {
+        return ownWorld;
     }
 
     /** stopped, starting, running, stopping or error. */
@@ -351,6 +369,32 @@ public final class WorldRuntime {
         }
     }
 
+    /**
+     * The secret the server checks portal cookies with (ODM_PORTAL_SECRET):
+     * without it the server ignores them and answers a remote host's pages
+     * out of the phone's own database. Derived like the setup code.
+     */
+    static String portalSecretFor(String dbKey) throws GeneralSecurityException {
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(("odm-portal-secret:" + dbKey).getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte value : digest) hex.append(String.format("%02x", value));
+        return hex.toString();
+    }
+
+    /** The signature the server's src/lib/portal.ts expects beside the two portal cookies. */
+    static String portalSignatureFor(String secret, String origin, String token) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] signed = mac.doFinal((origin + "\n" + token).getBytes(StandardCharsets.UTF_8));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(signed);
+    }
+
+    /** Signs a visit to a remote host through this phone's server. */
+    public String portalSignature(String origin, String token) throws IOException, GeneralSecurityException {
+        return portalSignatureFor(portalSecretFor(WorldEnvironment.dbEncryptionKey(dataDir())), origin, token);
+    }
+
     public JSONObject status() {
         JSONObject info = bundledInfo();
         JSONObject json = new JSONObject();
@@ -363,6 +407,7 @@ public final class WorldRuntime {
             json.put("origin", running ? origin() : "");
             json.put("lanOrigin", running ? lanOrigin() : "");
             json.put("sharedOnLan", sharedOnLan);
+            json.put("ownWorld", ownWorld);
             json.put("firstRun", !dbFile().exists());
             json.put("setupCode", running ? setupCode() : "");
             json.put("serverVersion", info != null ? info.optString("serverVersion", "") : "");
@@ -390,12 +435,21 @@ public final class WorldRuntime {
      * Brings the world up and returns once /api/health answers. A start cut
      * short by stop() returns normally with the state "stopped" rather than
      * throwing; the bridge reads the state from status() either way.
+     * `own` says the player is opening their world; on a world already up it
+     * makes it theirs, and it never takes that back while the world runs.
      */
-    public synchronized void start() throws IOException {
+    public synchronized void start(boolean own) throws IOException {
         Process live = process.get();
-        if ("running".equals(state) && live != null && live.isAlive()) return;
+        if ("running".equals(state) && live != null && live.isAlive()) {
+            if (own && !ownWorld) {
+                ownWorld = true;
+                WorldService.sync(app);
+            }
+            return;
+        }
         synchronized (stateLock) {
             stopRequested = false;
+            ownWorld = own;
             state = "starting";
             error = "";
         }
@@ -499,6 +553,13 @@ public final class WorldRuntime {
         String brokerKey = app.getString(R.string.odm_broker_key);
         if (!brokerKey.isEmpty()) env.put("ODM_BROKER_KEY", brokerKey);
         env.put("ODM_SETUP_CODE", setupCodeFor(dbKey));
+        try {
+            env.put("ODM_PORTAL_SECRET", portalSecretFor(dbKey));
+        } catch (GeneralSecurityException e) {
+            // No portal, then: signing fails the same way, and hosts open
+            // their own pages.
+            Log.w(TAG, "No portal secret: " + e.getMessage());
+        }
         // The server refuses uploads once the disk would drop below 1 GB
         // free, sized for a server's volume. Plenty of phones live under
         // that, and this disk is the owner's own, so the floor here is only
@@ -588,6 +649,7 @@ public final class WorldRuntime {
         synchronized (stateLock) {
             port = 0;
             lanOrigin = "";
+            ownWorld = false;
             state = "stopped";
             error = "";
         }

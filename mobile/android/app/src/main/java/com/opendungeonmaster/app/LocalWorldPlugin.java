@@ -82,11 +82,16 @@ public class LocalWorldPlugin extends Plugin {
         call.resolve(toJS(runtime().status()));
     }
 
+    /**
+     * Brings the world up. { own: false } when the app wakes it for
+     * something other than the player opening it (WorldRuntime.ownWorld).
+     */
     @PluginMethod
     public void start(PluginCall call) {
+        boolean own = !Boolean.FALSE.equals(call.getBoolean("own", true));
         Thread worker = new Thread(() -> {
             try {
-                runtime().start();
+                runtime().start(own);
                 call.resolve(toJS(runtime().status()));
             } catch (IOException e) {
                 call.reject(e.getMessage() != null ? e.getMessage() : "Could not start the world.");
@@ -95,6 +100,22 @@ public class LocalWorldPlugin extends Plugin {
             }
         }, "odm-world-start");
         worker.start();
+    }
+
+    /** Signs the portal cookies for { origin, token } (WorldRuntime.portalSignature). */
+    @PluginMethod
+    public void portalSignature(PluginCall call) {
+        String origin = call.getString("origin", "");
+        String token = call.getString("token", "");
+        if (origin.isEmpty() || token.isEmpty()) {
+            call.reject("Nothing to sign.");
+            return;
+        }
+        try {
+            call.resolve(new JSObject().put("signature", runtime().portalSignature(origin, token)));
+        } catch (Exception e) {
+            call.reject("Could not sign the visit.");
+        }
     }
 
     @PluginMethod

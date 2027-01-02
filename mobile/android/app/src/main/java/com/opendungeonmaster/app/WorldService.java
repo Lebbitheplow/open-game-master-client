@@ -21,9 +21,11 @@ import java.util.concurrent.Executors;
  * background app (and its children) for using CPU or memory unless a
  * foreground service with a visible notification says the work is the
  * player's. So the service runs while the world is shared (friends depend
- * on it, even while the host has the app open) and while a world is up and
- * the player has left the app (a game paused in the background). Playing
- * alone with the app open shows no notification. "Stop world" stops the
+ * on it, even while the host has the app open) and while a world the player
+ * opened is up and they have left the app (a game paused in the
+ * background). Playing alone with the app open shows no notification, and
+ * neither does a server the app woke for itself (a remote host's pages, a
+ * question from Settings): the player started no world then. "Stop world" stops the
  * server, "Stop sharing" only takes it off the internet. Swiping the app
  * away stops everything, as it always has.
  *
@@ -74,7 +76,8 @@ public class WorldService extends Service {
     /**
      * Brings the service in line with the world: started (or its
      * notification refreshed) while the world is starting or running and
-     * is either shared or out of the player's sight, stopped otherwise.
+     * is either shared, or the player's own and out of their sight;
+     * stopped otherwise.
      * Safe from any thread and as often as anything changes.
      */
     public static void sync(Context context) {
@@ -83,7 +86,7 @@ public class WorldService extends Service {
         String state = runtime.state();
         boolean up = "running".equals(state) || "starting".equals(state);
         boolean shared = ShareTunnel.get(app).running() || runtime.sharedOnLan();
-        boolean wanted = up && (shared || !appVisible);
+        boolean wanted = wanted(up, shared, runtime.ownWorld(), appVisible);
         if (!wanted) {
             if (running) app.stopService(new Intent(app, WorldService.class));
             return;
@@ -103,6 +106,11 @@ public class WorldService extends Service {
             // It runs on without the notification.
             Log.w(TAG, "Could not start the world's notification: " + e.getMessage());
         }
+    }
+
+    /** Whether a world in this state needs the service and its notification. */
+    static boolean wanted(boolean up, boolean shared, boolean ownWorld, boolean appVisible) {
+        return up && (shared || (ownWorld && !appVisible));
     }
 
     @Override

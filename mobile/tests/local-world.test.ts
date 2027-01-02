@@ -58,8 +58,11 @@ function harness(overrides: {
   const deps: LocalWorldDeps = {
     plugin: {
       status: async () => ({ ...world }),
-      start: async () => {
+      start: async ({ own }) => {
         calls.push("start");
+        // As WorldRuntime.start: a world already up can become the
+        // player's own, and is never taken back.
+        world.ownWorld = world.state === "running" ? world.ownWorld || own : own;
         world.state = "running";
         world.origin = "http://127.0.0.1:3210";
         world.lanOrigin = "http://192.168.1.9:3210";
@@ -700,4 +703,39 @@ test("a world made anew while the profile stayed kept sends the native screens t
     awaitsOwner: true,
   });
   assert.deepEqual(await createLocalWorld(h.deps).session(), { ok: false, needsLogin: false, needsName: true, error: "" });
+});
+
+test("a world woken for a host's pages or for Settings is not the player's own until they open it", async () => {
+  const h = harness({
+    ...SIGNED_IN,
+    world: { ...SIGNED_IN.world, state: "stopped", origin: "", ownWorld: false },
+    listings: () => ({ status: "installing", progress: 0, counts: {} }),
+  });
+  h.deps.getAdmin = async () => ({ status: "idle", progress: 0, counts: {} });
+  const world = createLocalWorld(h.deps);
+  await world.start({ own: false });
+  assert.equal(h.world.state, "running");
+  await world.aiSaved();
+  await world.aiModels("");
+  await world.narration();
+  await world.setNarration({ kind: "off" });
+  await world.sounds(false);
+  assert.equal(h.world.ownWorld, false, "the phone announces no world the player never started");
+  assert.equal(h.calls.filter((call) => call === "start").length, 1, "a world already up is not started again");
+
+  await world.start();
+  assert.equal(h.world.ownWorld, true, "opening the world makes the one already up theirs");
+  await world.start({ own: false });
+  assert.equal(h.world.ownWorld, true, "a host's pages do not take it back");
+});
+
+test("a sound library download keeps the world up as one the player asked for", async () => {
+  const h = harness({
+    ...SIGNED_IN,
+    world: { ...SIGNED_IN.world, state: "stopped", origin: "", ownWorld: false },
+    listings: () => ({ status: "installing", progress: 0, counts: {} }),
+  });
+  h.deps.getAdmin = async () => ({ status: "installing", progress: 0, counts: {} });
+  await createLocalWorld(h.deps).sounds(true);
+  assert.equal(h.world.ownWorld, true);
 });
