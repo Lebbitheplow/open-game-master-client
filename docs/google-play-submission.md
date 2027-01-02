@@ -296,7 +296,7 @@ The honest headline is that the developer runs almost no infrastructure, but
 | Google Drive (`drive.google.com`) | Only when an **admin** browses or installs a world pack from the default registry | The request for the registry index or a pack manifest. The registry is a static file; an operator can repoint it or set it to `off` (`src/lib/worlds/install.ts`). |
 | OpenAI (`api.openai.com`) | Only if the user picks OpenAI under "An OpenAI-compatible API key" and pastes their own key | Prompts and game text, per OpenAI's own policy. Pictures, voices and dictation run on an OpenAI key alone. |
 | OpenRouter (`openrouter.ai`), Groq (`api.groq.com`), DeepSeek (`api.deepseek.com`), Mistral (`api.mistral.ai`), xAI (`api.x.ai`) or Together AI (`api.together.xyz`) | Only if the user picks that provider under the same door and pastes their own key; nothing is sent until a key is saved | Prompts and game text, per that provider's own policy. |
-| An address the user types ("Another provider") | Only if the user picks it and pastes a key for it | Prompts and game text, to whoever that endpoint belongs to. |
+| An address the user types ("Another provider, or your own server") | Only if the user picks it and saves it | Prompts and game text, to whoever that endpoint belongs to. |
 | Whatever server the user joins | User joins a friend's game | Everything they type in that game, and push-to-talk clips: the recording is posted to that server, which transcribes it with a speech service on its own machine unless its operator pointed `STT_URL` elsewhere. |
 | A model provider the server operator configured | Set by the operator, not by the app | Prompts and game content. |
 

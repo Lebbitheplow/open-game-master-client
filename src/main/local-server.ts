@@ -110,6 +110,16 @@ export class LocalServer {
   get logFile(): string {
     return path.join(this.userDataDir, "local-server.log");
   }
+  // A line of the app's own in the world's log: what the app refused before
+  // the world's server was ever asked, which that server cannot write down.
+  // Never throws, and is never given a key.
+  note(text: string): void {
+    try {
+      fs.appendFileSync(this.logFile, `[app] ${new Date().toISOString()} ${text.replace(/\s+/g, " ").slice(0, 500)}\n`);
+    } catch {
+      // A log that cannot be written must not fail what it was told about.
+    }
+  }
   // Where the world's server stages a world archive it packs or checks
   // (its src/lib/ops/world-archive.ts): beside the database.
   get transferDir(): string {

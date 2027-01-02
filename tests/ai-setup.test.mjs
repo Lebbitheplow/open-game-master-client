@@ -15,6 +15,8 @@ import {
   providerForUrl,
   mediaNotice,
   openAiFastModel,
+  isHomeServer,
+  normalizeBaseUrl,
   keyPatch,
   saveKeyDoor,
   savedAiFrom,
@@ -89,7 +91,65 @@ test("another provider's key tells the story at its own address and leaves the p
   assert.deepEqual(keyPatch({ ...setup("key-1", "model-x"), provider: "other", baseUrl: " " }, NO_SAVED_AI), {
     error: "Enter your provider's address, as its documentation gives it.",
   });
-  assert.equal("error" in keyPatch({ ...setup("key-1", "model-x"), provider: "other", baseUrl: "http://127.0.0.1:8001" }, NO_SAVED_AI), true, "a local server is the local door's");
+});
+
+// Strata on a homelab listed its models and was then refused on Save, its
+// address called no provider's, where the admin page took the same one.
+test("a model server of the player's own tells the story, with a key or none", () => {
+  const at = (baseUrl, apiKey = "", saved = NO_SAVED_AI) => keyPatch({ ...setup(apiKey, "qwen4-35b"), provider: "other", baseUrl }, saved);
+  for (const [typed, stored] of [
+    ["http://127.0.0.1:8080", "http://127.0.0.1:8080/v1"],
+    ["192.168.1.20:8080", "http://192.168.1.20:8080/v1"],
+    ["http://desktop:8080/v1", "http://desktop:8080/v1"],
+    ["https://strata.home.arpa/v1/chat/completions", "https://strata.home.arpa/v1"],
+    ["http://[fd00::5]:8080/v1", "http://[fd00::5]:8080/v1"],
+    ["[fd00::5]:8080", "http://[fd00::5]:8080/v1"],
+    ["gaming-pc.local:1234", "http://gaming-pc.local:1234/v1"],
+    ["nas/llm/v1/", "http://nas/llm/v1"],
+    ["100.101.102.103:8080", "http://100.101.102.103:8080/v1"],
+    ["desktop.tail1234.ts.net", "https://desktop.tail1234.ts.net/v1"],
+  ]) {
+    const { patch } = at(typed);
+    assert.equal(patch?.text.customBaseUrl, stored, typed);
+    assert.equal(patch.text.utilityBaseUrl, stored);
+    assert.equal(patch.text.provider, "custom");
+    assert.equal(patch.text.customModel, "qwen4-35b");
+    assert.equal("images" in patch, false);
+  }
+  assert.equal(at("http://192.168.1.20:8080", "mine").patch.text.customApiKey, "mine");
+  const savedOpenAi = { keySaved: true, baseUrl: "https://api.openai.com/v1", model: "", utilityModel: "" };
+  const moved = at("http://192.168.1.20:8080", "", savedOpenAi).patch.text;
+  assert.deepEqual([moved.customApiKey, moved.utilityApiKey], ["", ""], "a provider's key never goes along to the home server");
+  assert.equal("customApiKey" in at("http://192.168.1.20:8080", "", { keySaved: true, baseUrl: "http://192.168.1.20:8080/v1", model: "", utilityModel: "" }).patch.text, false, "its own saved key is kept");
+  assert.deepEqual(at("https://llm.example.com"), { error: "Enter the API key." }, "a hosted provider still needs one");
+  assert.deepEqual(at("http://100.200.1.2:8080"), { error: "Enter the API key." }, "only the shared range of a tailnet is the player's own");
+  for (const wrong of ["http://192.168.1.20:99999", "my server:8080"]) {
+    assert.deepEqual(at(wrong), { error: "That address is not a web address." }, `${wrong} is a wrong address, not a missing key`);
+  }
+});
+
+// The same rule as the server's, so an address it treats as home is one here
+// (but for a public IPv6 address, which the server's reading lets through).
+test("a home server is told by the server's own rule", { skip: !fs.existsSync(path.join(serverDir, "src", "lib", "backend-host.ts")) }, async () => {
+  const { isPrivateBackendHost } = await import(pathToFileURL(path.join(serverDir, "src", "lib", "backend-host.ts")).href);
+  for (const url of ["http://localhost:1", "http://[::1]:1", "http://10.1.2.3", "http://172.20.0.1", "http://172.40.0.1", "http://192.168.0.9", "http://169.254.1.1", "http://[fe80::1]", "http://[fd12::1]", "http://nas", "http://a.local", "http://a.lan", "http://a.internal", "http://a.home.arpa", "https://api.openai.com", "https://10.example.com", "https://8.8.8.8", "nonsense", ""]) {
+    assert.equal(isHomeServer(url), isPrivateBackendHost(url), url);
+  }
+});
+
+// Both shells send the address already read, so a different reading here would
+// ask one server for its models and save another.
+test("an address is read as the server reads it", { skip: !fs.existsSync(path.join(serverDir, "src", "lib", "setup", "discovery-logic.ts")) }, async () => {
+  const source = fs.readFileSync(path.join(serverDir, "src", "lib", "setup", "discovery-logic.ts"), "utf8");
+  assert.match(source, /isPrivateBackendHost\(plain\) \|\| \/\^\[\^\/\]\*:\\d\+\/\.test\(text\) \? plain/, "the server's rule for a missing scheme changed: change normalizeBaseUrl with it");
+  for (const [typed, read] of [
+    ["api.example.com", "https://api.example.com/v1"],
+    ["llm.example.com:8443", "http://llm.example.com:8443/v1"],
+    ["https://llm.example.com:8443", "https://llm.example.com:8443/v1"],
+    ["HTTP://NAS:8080/v1/models", "HTTP://NAS:8080/v1"],
+  ]) {
+    assert.equal(normalizeBaseUrl(typed), read, typed);
+  }
 });
 
 test("a saved key is kept only at the address it was saved for", () => {
@@ -143,11 +203,13 @@ test("the saved state is read from the masked settings", () => {
   assert.deepEqual(savedAiFrom({}), NO_SAVED_AI);
 });
 
-test("a server on this computer is the local door's, and a lookalike is not OpenAI", () => {
+test("the installed storyteller is the local door's, the player's own server is shown, and a lookalike is not OpenAI", () => {
   const local = { config: { text: { provider: "custom", customBaseUrl: "http://127.0.0.1:8001/v1", hasCustomApiKey: true } } };
   assert.deepEqual(savedAiFrom(local), NO_SAVED_AI);
-  const lan = { config: { text: { provider: "custom", customBaseUrl: "http://192.168.1.20:8080/v1", hasCustomApiKey: true } } };
-  assert.deepEqual(savedAiFrom(lan), NO_SAVED_AI);
+  const lan = (hasCustomApiKey) => savedAiFrom({ config: { text: { provider: "custom", customBaseUrl: "http://192.168.1.20:8080/v1", customModel: "qwen4-35b", hasCustomApiKey } } });
+  assert.deepEqual(lan(true), { keySaved: true, baseUrl: "http://192.168.1.20:8080/v1", model: "qwen4-35b", utilityModel: "" });
+  assert.equal(lan(false).keySaved, false);
+  assert.equal(lan(false).baseUrl, "http://192.168.1.20:8080/v1", "one with no key is still shown as set");
   const lookalike = openAiConfig({ customBaseUrl: "https://api.openai.com.evil.example/v1", hasCustomApiKey: true });
   assert.equal(savedAiFrom(lookalike).keySaved, true, "a key at a hosted address is a key");
   assert.equal(providerForUrl(savedAiFrom(lookalike).baseUrl), "other", "but not OpenAI's");
