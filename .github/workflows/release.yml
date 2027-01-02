@@ -551,6 +551,16 @@ jobs:
       - name: Stage the server payload and runtime into the app
         working-directory: mobile
         run: npm run bundle-payload
+      # The very archive the phone will unpack, started as the phone starts
+      # it: a page, a language or a script the trimming took too much of
+      # stops the release here, not on somebody's phone.
+      - name: The trimmed server still answers its pages
+        run: |
+          mkdir "$RUNNER_TEMP/phone-server"
+          xz --decompress --stdout mobile/android/app/src/main/assets/server-payload.zip.xz > "$RUNNER_TEMP/phone-server.zip"
+          unzip -q "$RUNNER_TEMP/phone-server.zip" -d "$RUNNER_TEMP/phone-server"
+          node scripts/smoke-local-server.mjs "$RUNNER_TEMP/phone-server" --phone
+          rm -rf "$RUNNER_TEMP/phone-server" "$RUNNER_TEMP/phone-server.zip"
       - name: Decode the release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -577,6 +587,10 @@ jobs:
       # reflection, checked in the signed, minified APK's own dex.
       - name: R8 kept what the plugin bridge calls by name
         run: node mobile/scripts/check-r8-keeps.mjs mobile/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+      # What the download weighs, part by part, and that no source map, test,
+      # unstripped library or second copy went into it.
+      - name: The APK carries nothing it should have trimmed
+        run: node mobile/scripts/check-apk-trim.mjs mobile/android/app/build/outputs/apk/release/app-*-release.apk
       - name: Keep the x86_64 APK for the emulator launch
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
