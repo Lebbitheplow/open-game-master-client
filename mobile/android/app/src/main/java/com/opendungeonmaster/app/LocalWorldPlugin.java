@@ -102,6 +102,22 @@ public class LocalWorldPlugin extends Plugin {
         worker.start();
     }
 
+    /** Signs the portal cookies for { origin, token } (WorldRuntime.portalSignature). */
+    @PluginMethod
+    public void portalSignature(PluginCall call) {
+        String origin = call.getString("origin", "");
+        String token = call.getString("token", "");
+        if (origin.isEmpty() || token.isEmpty()) {
+            call.reject("Nothing to sign.");
+            return;
+        }
+        try {
+            call.resolve(new JSObject().put("signature", runtime().portalSignature(origin, token)));
+        } catch (Exception e) {
+            call.reject("Could not sign the visit.");
+        }
+    }
+
     @PluginMethod
     public void stop(PluginCall call) {
         Thread worker = new Thread(() -> {

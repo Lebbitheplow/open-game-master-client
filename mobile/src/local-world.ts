@@ -99,6 +99,9 @@ export interface LocalWorldPlugin {
   // player opening it.
   start(options: { own: boolean }): Promise<WorldStatus>;
   stop(): Promise<WorldStatus>;
+  // The signature the world's server wants beside the portal cookies
+  // (WorldRuntime.portalSignature). Absent on an older native side.
+  portalSignature?(options: { origin: string; token: string }): Promise<{ signature: string }>;
   log(): Promise<{ text: string }>;
   // Troubleshooting (WorldRuntime.repair, WorldRuntime.diagnostics): the
   // server files unpacked again with the player's folders kept, and the

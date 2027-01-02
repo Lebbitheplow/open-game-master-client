@@ -10,13 +10,17 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -365,6 +369,32 @@ public final class WorldRuntime {
         }
     }
 
+    /**
+     * The secret the server checks portal cookies with (ODM_PORTAL_SECRET):
+     * without it the server ignores them and answers a remote host's pages
+     * out of the phone's own database. Derived like the setup code.
+     */
+    static String portalSecretFor(String dbKey) throws GeneralSecurityException {
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(("odm-portal-secret:" + dbKey).getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte value : digest) hex.append(String.format("%02x", value));
+        return hex.toString();
+    }
+
+    /** The signature the server's src/lib/portal.ts expects beside the two portal cookies. */
+    static String portalSignatureFor(String secret, String origin, String token) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] signed = mac.doFinal((origin + "\n" + token).getBytes(StandardCharsets.UTF_8));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(signed);
+    }
+
+    /** Signs a visit to a remote host through this phone's server. */
+    public String portalSignature(String origin, String token) throws IOException, GeneralSecurityException {
+        return portalSignatureFor(portalSecretFor(WorldEnvironment.dbEncryptionKey(dataDir())), origin, token);
+    }
+
     public JSONObject status() {
         JSONObject info = bundledInfo();
         JSONObject json = new JSONObject();
@@ -523,6 +553,13 @@ public final class WorldRuntime {
         String brokerKey = app.getString(R.string.odm_broker_key);
         if (!brokerKey.isEmpty()) env.put("ODM_BROKER_KEY", brokerKey);
         env.put("ODM_SETUP_CODE", setupCodeFor(dbKey));
+        try {
+            env.put("ODM_PORTAL_SECRET", portalSecretFor(dbKey));
+        } catch (GeneralSecurityException e) {
+            // No portal, then: signing fails the same way, and hosts open
+            // their own pages.
+            Log.w(TAG, "No portal secret: " + e.getMessage());
+        }
         // The server refuses uploads once the disk would drop below 1 GB
         // free, sized for a server's volume. Plenty of phones live under
         // that, and this disk is the owner's own, so the floor here is only

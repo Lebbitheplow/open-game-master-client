@@ -72,6 +72,7 @@ import {
 } from "../../src/shared/remembered-devices";
 import {
   PORTAL_ORIGIN_COOKIE,
+  PORTAL_SIG_COOKIE,
   PORTAL_TOKEN_COOKIE,
   portalEligible,
 } from "../../src/shared/portal-logic";
@@ -691,6 +692,15 @@ function gameWebViewClosed(): void {
   idleWorld.arm();
 }
 
+// Puts the app's own page back in front when a game web view covers it.
+// Closing it from here raises no closeEvent.
+async function leaveGameWebView(): Promise<void> {
+  if (!gameWebViewOpen) return;
+  await InAppBrowser.close().catch(() => undefined);
+  gameWebViewClosed();
+  settleDiscord(fail(new Error("Sign-in cancelled.")));
+}
+
 // No toolbar: the page is the app. The status bar and navigation bar keep
 // their space (the WebView cannot see them itself), the hardware back
 // button walks the page's own history, and at its root it closes the
@@ -743,7 +753,7 @@ async function portalMode(): Promise<boolean> {
 // must go before the device world's own pages open there, and come back
 // only when a host is visited through the portal.
 async function clearPortalCookies(localOrigin: string): Promise<void> {
-  for (const key of [PORTAL_ORIGIN_COOKIE, PORTAL_TOKEN_COOKIE]) {
+  for (const key of [PORTAL_ORIGIN_COOKIE, PORTAL_TOKEN_COOKIE, PORTAL_SIG_COOKIE]) {
     await CapacitorCookies.deleteCookie({ url: localOrigin, key }).catch(() => undefined);
   }
 }
@@ -764,6 +774,11 @@ async function openThroughPortal(server: StoredServer, pathname: string): Promis
     return false;
   }
   if (!portalEligible({ bundled: world.serverVersion, remote: remoteVersion }).ok) return false;
+  // Signed as the desktop signs them (src/main/local-server.ts): the world
+  // on this phone ignores cookies without it.
+  const host = new URL(server.origin).origin;
+  const signature = (await LocalWorld.portalSignature?.({ origin: host, token: server.token }).catch(() => null))?.signature;
+  if (!signature) return false;
   let origin: string;
   try {
     // For the host's pages, not the player's own world.
@@ -771,16 +786,17 @@ async function openThroughPortal(server: StoredServer, pathname: string): Promis
   } catch {
     return false;
   }
-  await CapacitorCookies.setCookie({ url: origin, key: PORTAL_ORIGIN_COOKIE, value: server.origin });
+  await CapacitorCookies.setCookie({ url: origin, key: PORTAL_ORIGIN_COOKIE, value: host });
   await CapacitorCookies.setCookie({ url: origin, key: PORTAL_TOKEN_COOKIE, value: server.token });
-  // The world on this phone only forwards to the host while both cookies
+  await CapacitorCookies.setCookie({ url: origin, key: PORTAL_SIG_COOKIE, value: signature });
+  // The world on this phone only forwards to the host while the cookies
   // are really in the jar; without them it answers the host's campaign
   // paths out of its own database ("Campaign not found."). A jar that did
   // not take them means the host opens its own pages instead.
   const jar = await CapacitorCookies.getCookies({ url: origin }).catch(
     () => ({}) as Record<string, string>,
   );
-  if (jar[PORTAL_ORIGIN_COOKIE] !== server.origin || !jar[PORTAL_TOKEN_COOKIE]) {
+  if (jar[PORTAL_ORIGIN_COOKIE] !== host || !jar[PORTAL_TOKEN_COOKIE] || jar[PORTAL_SIG_COOKIE] !== signature) {
     await clearPortalCookies(origin);
     return false;
   }
@@ -1571,11 +1587,16 @@ async function onWebviewUrl(url: string): Promise<void> {
   }
 }
 
-async function connectById(id: string, joinCode: string, path = ""): Promise<ConnectResult> {
+// A saved server ready to open: answering as itself, at the address it has
+// now, with a live session. Opens nothing.
+async function prepareServer(
+  id: string,
+  joinCode: string,
+): Promise<{ ok: true; server: StoredServer } | Extract<ConnectResult, { ok: false }>> {
   const servers = await loadServers();
   const server = servers.find((entry) => entry.id === id);
   if (!server) return { ok: false, needsLogin: false, error: "Unknown server." };
-  const notOnline = (): ConnectResult => ({
+  const notOnline = (): Extract<ConnectResult, { ok: false }> => ({
     ok: false,
     needsLogin: false,
     error: `${server.name} is not online right now. Ask the host to share their world, then try again.`,
@@ -1637,7 +1658,13 @@ async function connectById(id: string, joinCode: string, path = ""): Promise<Con
   server.lastUsedAt = new Date().toISOString();
   await saveServers(servers);
   if (joinCode) await rememberJoinCode(server.id, joinCode);
-  await openServer(server, joinCode, path);
+  return { ok: true, server };
+}
+
+async function connectById(id: string, joinCode: string, path = ""): Promise<ConnectResult> {
+  const prepared = await prepareServer(id, joinCode);
+  if (!prepared.ok) return prepared;
+  await openServer(prepared.server, joinCode, path);
   return { ok: true };
 }
 
@@ -1686,6 +1713,8 @@ async function rememberGrant(
   return { ok: true, server: summaryOf(server), stored: server };
 }
 
+// Shared tail of login and register: remember the server. The page opens it
+// (src/renderer/servers.ts), in the app's own screens, as on the desktop.
 async function adoptGrant(
   origin: string,
   grant: TokenGrant,
@@ -1695,7 +1724,6 @@ async function adoptGrant(
 ): Promise<Result<{ server: ServerSummary }>> {
   const remembered = await rememberGrant(origin, grant, secret, typedPassword);
   if (joinCode) await rememberJoinCode(remembered.stored.id, joinCode);
-  await openServer(remembered.stored, joinCode);
   return { ok: true, server: remembered.server };
 }
 
@@ -1743,9 +1771,14 @@ async function handleJoinLink(link: JoinLink): Promise<void> {
       // Unreachable or not an ODM server; the add screen will say so.
     }
   }
-  if (known) {
-    const result = await connectById(known.id, link.code);
-    if (result.ok) return;
+  // A server already signed in to is handed to the page, which opens it in
+  // the app's own screens; anything else lands on its sign-in screen there.
+  // Either way the page has to be the one in front.
+  const prepared = known ? await prepareServer(known.id, link.code) : null;
+  await leaveGameWebView();
+  if (known && prepared?.ok) {
+    emit({ kind: "open-server", serverId: known.id, code: link.code });
+    return;
   }
   emit({
     kind: "join-request",
