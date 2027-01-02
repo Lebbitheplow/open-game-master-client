@@ -1291,7 +1291,7 @@ export const SHELL_TR: Readonly<Record<string, string>> = {
   "A Whisper service on this computer already writes down what you say.": "Bu bilgisayardaki bir Whisper hizmeti söylediklerini zaten yazıya çeviriyor.",
   "Dictation goes to OpenAI on your key. Install this ({size} MB) to keep it free and on this computer.": "Dikte, anahtarın üzerinden OpenAI'a gönderiliyor. Ücretsiz ve yerel dikte için bu modeli kur ({size} MB).",
   "The download failed: {error}.": "İndirme başarısız oldu. {error}.",
-  "no reason given": "neden belirtilmedi",
+  "no reason given": "sebep belirtilmedi",
   "Connect an OpenAI-compatible API key": "OpenAI uyumlu API anahtarını bağla",
   "The key is stored by your local server and never shared with players.": "Anahtar yerel sunucunda saklanır ve oyuncularla paylaşılmaz.",
   "API key": "API anahtarı",
