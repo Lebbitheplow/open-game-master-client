@@ -42,5 +42,7 @@ test("the built app carries the painted icons", () => {
   const glyphs = path.join(repo, "dist", "renderer", "game", "icons", "glyph");
   assert.ok(fs.existsSync(path.join(glyphs, "die-d20.webp")), "dist/renderer/game/icons/glyph/die-d20.webp is missing");
   assert.ok(fs.readdirSync(glyphs).length > 100);
-  assert.ok(fs.existsSync(path.join(repo, "dist", "renderer", "game", "icons", "spell")));
+  // A second folder the board draws from, so a build that copied only the
+  // glyphs fails here.
+  assert.ok(fs.existsSync(path.join(repo, "dist", "renderer", "game", "icons", "condition")));
 });
